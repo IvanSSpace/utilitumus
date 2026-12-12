@@ -32,12 +32,14 @@ struct LinkLaunchServices {
     var setDefault: @Sendable (URL, String) async throws -> Void
     /// Остановить запущенные копии помощника внутри папки (старая копия получает ссылки раньше выбранной).
     var stopHelpers: @Sendable (URL) -> Void
+    /// Фоновый запуск выбранной копии закрепляет её за LaunchServices после обновления.
+    var warmHelper: @Sendable (URL) -> Void = { _ in }
 
     #if KIT_TEST_DEFAULTS
     /// Тестовая сборка: ничего настоящего не трогает.
     static let live = LinkLaunchServices(
         register: { _ in }, defaultHandlerID: { _ in nil }, copies: { _ in [] }, appURL: { _ in nil },
-        setDefault: { _, _ in }, stopHelpers: { _ in })
+        setDefault: { _, _ in }, stopHelpers: { _ in }, warmHelper: { _ in })
     #else
     static let live = LinkLaunchServices(
         register: { LSRegisterURL($0 as CFURL, true) },
@@ -53,6 +55,31 @@ struct LinkLaunchServices {
             let prefix = folder.standardizedFileURL.path + "/"
             for app in NSRunningApplication.runningApplications(withBundleIdentifier: BrowserHelper.bundleID) {
                 if let path = app.bundleURL?.standardizedFileURL.path, path.hasPrefix(prefix) { app.terminate() }
+            }
+        },
+        warmHelper: { url in
+            let path = url.standardizedFileURL.path
+            guard let version = Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return }
+            let key = "Browser.WarmedHelpers"
+            let defaults = BrowserHelper.defaults
+            let warmed = BrowserStorage.load([String: String].self, key: key, defaults: defaults) ?? [:]
+            func stamp(_ app: NSRunningApplication) -> String {
+                "\(version)|\(app.processIdentifier)|\(app.launchDate?.timeIntervalSince1970 ?? 0)"
+            }
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: BrowserHelper.bundleID)
+                .contains { $0.bundleURL?.standardizedFileURL.path == path && warmed[path] == stamp($0) }
+            // После замены по тому же пути может ещё жить старый процесс. Пока новая версия не была
+            // явно запущена, наличие процесса по пути недостаточно для пропуска прогрева.
+            if running { return }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, error in
+                if let error { NSLog("Utilitumus: не запустился помощник ссылок: %@", error.localizedDescription); return }
+                guard let app, app.bundleURL?.standardizedFileURL.path == path else { return }
+                var updated = BrowserStorage.load([String: String].self, key: key, defaults: defaults) ?? [:]
+                updated[path] = stamp(app)
+                BrowserStorage.save(updated, key: key, defaults: defaults)
             }
         })
     #endif
@@ -114,6 +141,31 @@ struct BrowserLinkHandler {
     /// Зарегистрировать копию помощника. Только регистрация: обработчиком её делает человек.
     func register(_ helper: URL) {
         services.register(helper)
+    }
+
+    /// Не назначаем обработчика: закрепляем выбранную копию, только когда она уже ведёт ссылки.
+    func prepare(_ helper: URL) {
+        register(helper)
+        if Self.schemes.contains(where: { services.defaultHandlerID($0) == linksID }) { services.warmHelper(helper) }
+    }
+
+    /// Автоматически запускаем только проверенные установленные копии, не дев-сборки и не чужие бандлы.
+    func prepareNewestInstalled() {
+        #if !KIT_TEST_DEFAULTS
+        let handler = self
+        DispatchQueue.global(qos: .utility).async {
+            let candidates = BrowserHelper.installedCandidates.filter { helper in
+                let app = helper.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                let type = (try? FileManager.default.attributesOfItem(atPath: app.path))?[.type] as? FileAttributeType
+                let id = app.lastPathComponent == "Browser.app" ? "local.utilitumus.app.browser" : "local.utilitumus"
+                guard type == .typeDirectory, (try? KitSigning.verifyApp(app, identifier: id)) != nil else { return false }
+                let link = KitHelper(path: "Contents/Helpers/\(BrowserHelper.helperName)", identifier: BrowserHelper.bundleID)
+                return (try? KitSigning.verifyHelper(link, in: app)) != nil
+            }
+            guard let helper = BrowserHelper.newestCopy(candidates) else { return }
+            DispatchQueue.main.async { handler.prepare(helper) }
+        }
+        #endif
     }
 
     // MARK: - Другие копии

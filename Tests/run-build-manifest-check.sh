@@ -193,6 +193,7 @@ if build browser Browser; then
   check "Links: hardened runtime" signed_with_runtime "$LINKS"
   check "Links: бинарник на месте" test -x "$LINKS/Contents/MacOS/UtilitumusLinks"
   same "Links: версия из сборки" "$(plutil -extract CFBundleShortVersionString raw -o - "$LINKS/Contents/Info.plist")" 1.2.3
+  same "Links: общий номер сборки" "$(plutil -extract CFBundleVersion raw -o - "$LINKS/Contents/Info.plist")" "$(plutil -extract CFBundleVersion raw -o - "$FX/Sources/LinkHelper/Info.plist")"
   same "Links: метка выпуска" "$(plutil -extract UtilitumusSecurityEpoch raw -o - "$LINKS/Contents/Info.plist")" 1
   check "внешняя подпись запечатала Links" codesign --verify --deep --strict "$APP"
   check "настоящий install.sh browser принимает сборку" installable browser Browser

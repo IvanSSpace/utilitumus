@@ -407,7 +407,11 @@ build_helper() {
       dev_cached "$target/Contents/MacOS/$executable" swiftc -O -wmo -target "$TARGET" ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} -o "$target/Contents/MacOS/$executable" "${FILES[@]}" ${ARGS[@]+"${ARGS[@]}"}
       cp "$(mf "$h.info")" "$info"
       plutil -replace CFBundleShortVersionString -string "$VERSION" "$info"
-      plutil -replace CFBundleVersion -string "$VERSION" "$info"
+      # У копий Links общий номер из его plist, а не версия содержащей утилиты:
+      # LaunchServices сравнивает его с копией внутри центра.
+      if [ "$identifier" != "local.utilitumus.links" ]; then
+        plutil -replace CFBundleVersion -string "$VERSION" "$info"
+      fi
       plutil -replace LSMinimumSystemVersion -string "$MIN_SYSTEM" "$info"
       mark_seam "$info"
       if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$target/Contents/Resources/"; fi

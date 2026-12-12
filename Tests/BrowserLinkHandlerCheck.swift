@@ -33,6 +33,7 @@ final class FakeLS: @unchecked Sendable {
     var registered: [URL] = []
     var setCalls: [(url: URL, scheme: String)] = []
     var stopped: [URL] = []
+    var warmed: [URL] = []
     /// Диалог отклонён: `setDefault` бросает ошибку.
     var refuses = false
     /// Диалог закрыт без выбора: успех без изменений.
@@ -52,7 +53,8 @@ final class FakeLS: @unchecked Sendable {
                 if ignores { return }
                 handlers[scheme] = apps.first { $0.value == url }?.key
             },
-            stopHelpers: { [self] in stopped.append($0) })
+            stopHelpers: { [self] in stopped.append($0) },
+            warmHelper: { [self] in warmed.append($0) })
     }
 
     var ours: FakeLS {
@@ -126,6 +128,9 @@ func copyChecks() {
     check(BrowserHelper.knownCopies(mainBundleURL: hub, mainBundleID: "local.utilitumus", utilitiesDir: utilities, exists: both) == [utilityCopy, hubOwn], "регистрируются обе копии")
     check(BrowserHelper.knownCopies(mainBundleURL: hub, mainBundleID: "local.utilitumus", utilitiesDir: utilities, exists: { $0 == hubOwn }) == [hubOwn], "регистрируется только существующая")
     check(BrowserHelper.knownCopies(mainBundleURL: helperSelf, mainBundleID: linksID, utilitiesDir: utilities, exists: both) == [helperSelf], "сам помощник регистрирует себя")
+    let versions = [utilityCopy: "202612120000", hubOwn: "202611220707"]
+    check(BrowserHelper.newestCopy([hubOwn, utilityCopy], version: { versions[$0] }) == utilityCopy, "выбирается новая копия независимо от порядка")
+    check(BrowserHelper.newestCopy([hubOwn, utilityCopy], version: { _ in "202612120000" }) == hubOwn, "при равных версиях сохраняется порядок")
 }
 
 // MARK: - Обработчик
@@ -134,6 +139,7 @@ func markerChecks() {
     let d = freshDefaults()
     let ls = FakeLS()
     let h = handler(ls, d)
+    let utilityCopy = URL(fileURLWithPath: "/Applications/Fake/Browser.app/Contents/Helpers/\(helperName)")
     ls.copies = [hubCopy]
     ls.handlers = ["https": linksID]
     h.noteDefault()
@@ -152,6 +158,15 @@ func markerChecks() {
     h.noteDefault()
     check(!d.bool(forKey: BrowserLinkHandler.markerKey), "метка снимается: обработчик другой")
     check(ls.setCalls.isEmpty && ls.registered.isEmpty, "метка ничего не назначает и не регистрирует")
+    h.prepare(utilityCopy)
+    check(ls.registered == [utilityCopy] && ls.warmed.isEmpty, "другой обработчик: копия зарегистрирована без запуска")
+    ls.handlers = ["https": linksID]
+    h.prepare(utilityCopy)
+    check(ls.warmed == [utilityCopy] && ls.setCalls.isEmpty, "наш обработчик: новая копия запущена без смены назначения")
+    ls.warmed = []
+    ls.handlers = ["http": linksID]
+    h.prepare(utilityCopy)
+    check(ls.warmed == [utilityCopy], "только http: новая копия тоже запускается")
 }
 
 func releaseChecks() async {

@@ -307,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // браузер. Только регистрация, обработчиком их делает человек.
         let links = BrowserLinkHandler.live
         for copy in BrowserHelper.knownCopies() { links.register(copy) }
+        links.prepareNewestInstalled()
         links.noteDefault()
         BrowserOrphanOffer.present(links)
     }

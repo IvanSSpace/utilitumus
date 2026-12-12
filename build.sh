@@ -62,9 +62,7 @@ swiftc -O -target "$TARGET" \
   Sources/Modules/Browser/BrowserPicker.swift Sources/Modules/Browser/BrowserRouter.swift \
   -framework SwiftUI -framework AppKit
 cp Sources/LinkHelper/Info.plist "$LINKS_APP/Contents/Info.plist"
-for key in CFBundleShortVersionString CFBundleVersion; do
-  /usr/libexec/PlistBuddy -c "Set :$key $(/usr/libexec/PlistBuddy -c "Print :$key" Info.plist)" "$LINKS_APP/Contents/Info.plist"
-done
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" "$LINKS_APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$LINKS_APP/Contents/Resources/"
 # identifier явно: Updater и install.sh сверяют именно его.
 codesign --force --options runtime --sign "$SIGN_ID" --identifier local.utilitumus.links "$LINKS_APP"

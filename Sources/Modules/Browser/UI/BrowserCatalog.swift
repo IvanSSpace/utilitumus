@@ -76,6 +76,29 @@ enum BrowserHelper {
     static let helperName = "Utilitumus Links.app"
     static let utilitiesDir = URL(fileURLWithPath: "/Applications/Utilitumus", isDirectory: true)
 
+    /// Один и тот же код может быть вложен в центр и в утилиту. Выбираем по номеру сборки Links,
+    /// а не по версии содержащего приложения; при равенстве сохраняем порядок кандидатов.
+    static func newestCopy(_ copies: [URL], version: (URL) -> String? = {
+        Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    }) -> URL? {
+        var best: (URL, String)?
+        for url in copies {
+            guard let value = version(url), !value.isEmpty else { continue }
+            if best == nil || value.compare(best!.1, options: .numeric) == .orderedDescending { best = (url, value) }
+        }
+        return best?.0
+    }
+
+    static var installedCandidates: [URL] {
+        #if KIT_TEST_DEFAULTS
+        return []
+        #else
+        let utility = utilitiesDir.appendingPathComponent("Browser.app/Contents/Helpers/\(helperName)")
+        let hub = URL(fileURLWithPath: "/Applications/Utilitumus.app/Contents/Helpers/\(helperName)")
+        return [utility, hub].filter { FileManager.default.fileExists(atPath: $0.path) }
+        #endif
+    }
+
     /// Копия помощника, на которую центр и утилита ссылаются одинаково (проверка «Сделать основным», тест-ссылка,
     /// регистрация). Сам помощник — он сам. Иначе копия утилиты, если стоит, а если нет — копия внутри центра:
     /// путь от `Bundle.main` у центра и у утилиты вёл бы к разным копиям.

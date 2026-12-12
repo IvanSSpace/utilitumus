@@ -17,7 +17,8 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0</string>
 	<key>CFBundleVersion</key>
-	<string>0</string>
+	<!-- Повышать при изменении кода Links: все копии используют один номер сборки. -->
+	<string>202612120000</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.2</string>
 	<key>LSUIElement</key>

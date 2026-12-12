@@ -243,9 +243,7 @@ if ! helper_fresh "Utilitumus Links.app" "$STAMP"; then
   rm -rf "$L"; mkdir -p "$L/Contents/MacOS" "$L/Contents/Resources"
   swiftc -O -target "$TARGET" -o "$L/Contents/MacOS/UtilitumusLinks" "${LINKS_FILES[@]:0:5}" -framework SwiftUI -framework AppKit
   cp Sources/LinkHelper/Info.plist "$L/Contents/Info.plist"
-  for key in CFBundleShortVersionString CFBundleVersion; do
-    /usr/libexec/PlistBuddy -c "Set :$key $(/usr/libexec/PlistBuddy -c "Print :$key" Info.plist)" "$L/Contents/Info.plist"
-  done
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" "$L/Contents/Info.plist"
   [ ! -f Resources/AppIcon.icns ] || cp Resources/AppIcon.icns "$L/Contents/Resources/"
   codesign --force --options runtime --sign "$SIGN_ID" --identifier local.utilitumus.links "$L"
   echo "$STAMP" > "$HC/Utilitumus Links.app.stamp"; HELPER_NOTE="$HELPER_NOTE links"

@@ -10,6 +10,8 @@ Sources/Modules/Browser/UI/BrowserLinkHandler.swift|setDefaultApplication
 Sources/Modules/Browser/BrowserPicker.swift|NSPasteboard.general
 Sources/Modules/Browser/BrowserRouter.swift|NSWorkspace.shared.open
 Sources/Modules/Browser/BrowserRouter.swift|NSWorkspace.shared.openApplication
+Sources/Modules/Browser/UI/BrowserLinkHandler.swift|NSWorkspace.shared.openApplication
+Sources/Modules/Browser/UI/BrowserLinkHandler.swift|NSWorkspace.shared.open
 Sources/Modules/Browser/BrowserRouter.swift|Process()
 Sources/Modules/Browser/UI/BrowserRules.swift|"/Applications
 Sources/Modules/Browser/UI/BrowserView.swift|"/Applications
