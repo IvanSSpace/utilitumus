@@ -112,6 +112,7 @@ final class BrowserCatalog: ObservableObject {
     static let hiddenKey = "Browser.Hidden"
     static let fallbackKey = BrowserHelper.fallbackKey
     static let keysKey = "Browser.Keys"
+    static let customAppsKey = "Browser.CustomApps"
 
     /// Все найденные браузеры в порядке пользователя, включая скрытые.
     @Published private(set) var browsers: [InstalledBrowser] = []
@@ -234,6 +235,15 @@ final class BrowserCatalog: ObservableObject {
             found[id] = url
         }
 
+        // Известным браузерам доверяют по id, поэтому их путь может прийти только из LaunchServices.
+        let customApps = BrowserStorage.load([String: String].self, key: Self.customAppsKey, defaults: defaults) ?? [:]
+        for (id, path) in customApps {
+            let url = URL(fileURLWithPath: path)
+            guard found[id] == nil, !BrowserKnown.isBrowser(id), !BrowserKnown.isRouter(id), url.pathExtension.lowercased() == "app",
+                  Bundle(url: url)?.bundleIdentifier == id else { continue }
+            found[id] = url
+        }
+
         let httpHandlers = Set(NSWorkspace.shared.urlsForApplications(toOpen: httpProbe).map(\.standardizedFileURL.path))
         let items = found.map { id, url in
             InstalledBrowser(id: id, name: Self.displayName(url), url: url, icon: icon(id: id, url: url),
@@ -282,6 +292,23 @@ final class BrowserCatalog: ObservableObject {
     }
 
     // MARK: - Изменения
+
+    @discardableResult
+    func addApplication(_ url: URL) -> Bool {
+        guard url.isFileURL, url.pathExtension.lowercased() == "app",
+              let id = Bundle(url: url)?.bundleIdentifier, !BrowserKnown.isRouter(id) else { return false }
+        var apps = BrowserStorage.load([String: String].self, key: Self.customAppsKey, defaults: defaults) ?? [:]
+        apps[id] = url.standardizedFileURL.path
+        BrowserStorage.save(apps, key: Self.customAppsKey, defaults: defaults)
+        // Сначала запоминаем порядок, чтобы refresh не скрыл новое приложение как неизвестное.
+        if !storedOrder.contains(id) {
+            storedOrder.append(id)
+            BrowserStorage.save(storedOrder, key: Self.orderKey, defaults: defaults)
+        }
+        setHidden(id, false)
+        refresh()
+        return true
+    }
 
     func setHidden(_ id: String, _ isHidden: Bool) {
         if isHidden { hidden.insert(id) } else { hidden.remove(id) }

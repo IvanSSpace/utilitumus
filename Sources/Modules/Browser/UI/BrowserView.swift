@@ -282,8 +282,30 @@ struct BrowserView: View {
                     }
                     if !hiddenList.isEmpty { hiddenStrip(hiddenList) }
                 }
+                Button {
+                    chooseApplication()
+                } label: {
+                    Label("Добавить приложение", systemImage: "plus")
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14).padding(.vertical, 10)
             }
             caption("Клик по цифре — своя клавиша. Звёздочка — основной.")
+        }
+    }
+
+    private func chooseApplication() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Добавить"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if !catalog.addApplication(url) {
+            let alert = NSAlert()
+            alert.messageText = "Не удалось добавить приложение"
+            alert.informativeText = "Выбери установленное приложение, которое может открывать ссылки."
+            alert.runModal()
         }
     }
 

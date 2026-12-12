@@ -24,6 +24,30 @@ func utilityStatus() throws -> LinkStatus {
 /// Каталог утилиты: отдельный объект на том же домене, как в её процессе. `BrowserCatalog.shared` у стенда читает вкладка центра.
 @MainActor let utilityCatalog = BrowserCatalog(defaults: BrowserHelper.defaults)
 
+@MainActor func customApplication() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let app = root.appendingPathComponent("Custom.app/Contents", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+    let id = "org.example.custom-browser-test"
+    let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleName": "Custom", "CFBundlePackageType": "APPL"]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    try data.write(to: app.appendingPathComponent("Info.plist"))
+    let url = app.deletingLastPathComponent()
+    check(utilityCatalog.addApplication(url), "приложение добавлено вручную")
+    BrowserCatalog.shared.refresh()
+    check(BrowserCatalog.shared.pickerBrowsers.contains { $0.id == id && $0.url == url }, "другой процесс видит приложение в панели")
+    utilityCatalog.setHidden(id, true)
+    BrowserCatalog.shared.refresh()
+    check(!BrowserCatalog.shared.pickerBrowsers.contains { $0.id == id }, "скрытие сохраняется")
+    check(utilityCatalog.addApplication(url), "повторное добавление успешно")
+    BrowserCatalog.shared.refresh()
+    check(BrowserCatalog.shared.pickerBrowsers.filter { $0.id == id }.count == 1, "повторное добавление возвращает приложение без дубля")
+    Kit.defaults.removeObject(forKey: BrowserCatalog.customAppsKey)
+    utilityCatalog.refresh()
+    BrowserCatalog.shared.refresh()
+}
+
 /// Настоящий экран утилиты (`BrowserModule.windowRoot`) на её каталоге.
 @MainActor func utilityScreen() -> BrowserView {
     var view = BrowserView()
@@ -146,6 +170,7 @@ enum Main {
                 SatelliteRegistry.standEnvironment?.commands.status = { _ in try utilityStatus() }
                 SatelliteRegistry.standEnvironment?.commands.setEnabled = { _, on in utilityEnabled = on }
                 let defaultBefore = NSWorkspace.shared.urlForApplication(toOpen: probeURL)
+                do { try customApplication() } catch { check(false, "стенд приложения: \(error)") }
                 await pixels()
                 await otherScreens()
                 check(NSWorkspace.shared.urlForApplication(toOpen: probeURL) == defaultBefore, "браузер по умолчанию не менялся: \(defaultBefore?.lastPathComponent ?? "нет")")
