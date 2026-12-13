@@ -69,6 +69,7 @@ final class SatelliteHost: ObservableObject, LinkHandler {
     private var server: LinkServer?
     private var window: NSWindow?
     private var statusItem: MenuBarIconItem?
+    private var reportHotkeyMonitor: ReportHotkeyMonitor?
     /// Что показывает переключатель «Значок в строке меню»: явное «да» (пока ключа нет, он выключен).
     @Published private(set) var menuIconOn = false
     @Published private(set) var menuIconNotice: String?
@@ -149,6 +150,17 @@ final class SatelliteHost: ObservableObject, LinkHandler {
         server.resume()
         self.server = server
         #endif
+        installReportHotkeys()
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { ReportService.shared.retryPendingOutbox() }
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { _ = ReportService.shared.flushPendingDraft() }
+        })
         // Центр мог спросить раньше, чем сервис поднялся, и теперь показывает «Не отвечает».
         postStatus()
 
@@ -342,8 +354,49 @@ final class SatelliteHost: ObservableObject, LinkHandler {
         #endif
         windowOpen = true
         syncScreen()
+        DispatchQueue.main.async { ReportService.shared.retryPendingOutbox() }
         let frame = window.frame
         fputs("\(title): окно показано \(Int(frame.width))x\(Int(frame.height)) x=\(Int(frame.minX))\n", stderr)
+    }
+
+    func openReportHistory() {
+        let reports = ReportService.shared
+        ReportWindowPresenter.shared.bind(service: reports) { [weak self] in self?.openReportEditor() }
+        reports.retryPendingOutbox()
+        reports.openHistory(targetId: "utility.\(id)")
+    }
+
+    func openReportEditor() {
+        let reports = ReportService.shared
+        guard !reports.isEditorPresented else { return }
+        let baseContext = ReportRegistry.resolveStandaloneContext(
+            module: module.module,
+            utilityVersion: linkHello().version,
+            installedLauncherVersion: ReportRegistry.installedLauncherVersionOnDisk()
+        )
+        let presenter = ReportWindowPresenter.shared
+        presenter.bind(service: reports) { [weak self] in self?.openReportEditor() }
+        let source = presenter.activeCapturableWindow(fallback: window)
+        presenter.noteSourceWindow(source)
+        var context = baseContext
+        if module.module == .clipboard, let source, source !== window, source is NSPanel {
+            context.route = "clipboard/panel"
+        }
+        let captured = ReportCapture.captureWindow(source)
+        reports.openNewDraft(context: context, captured: captured)
+    }
+
+    private func installReportHotkeys() {
+        guard reportHotkeyMonitor == nil else { return }
+        let monitor = ReportHotkeyMonitor(
+            isEditorOpen: { ReportService.shared.isEditorPresented },
+            isSubmitting: { ReportService.shared.isSubmitting },
+            acceptsWindow: { ReportWindowPresenter.shared.acceptsShortcut(in: $0, editorOpen: ReportService.shared.isEditorPresented) },
+            onOpenEditor: { [weak self] in self?.openReportEditor() },
+            onSubmitReport: { NotificationCenter.default.post(name: .submitActiveReport, object: nil) }
+        )
+        monitor.start()
+        reportHotkeyMonitor = monitor
     }
 
     /// Активацию система может не дать: окно всё равно должно выйти вперёд.
@@ -527,6 +580,14 @@ private struct SatelliteControls: View {
     @ObservedObject var host: SatelliteHost
     var body: some View {
         HStack(spacing: 10) {
+            DSButton("Репорт", icon: "exclamationmark.bubble", style: .plain, small: true) {
+                host.openReportEditor()
+            }
+            .help("Создать репорт по текущему окну (⌃↩ или ⌘↩)")
+            DSButton("История", icon: "clock", style: .plain, small: true) {
+                host.openReportHistory()
+            }
+            .help("Локальные репорты этой утилиты")
             if let notice = host.menuIconNotice {
                 Text(notice).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
             }

@@ -34,6 +34,8 @@ mkdir -p "$FX/scripts" "$FX/Sources/Kit" "$FX/Sources/Apps" "$FX/Sources/Modules
 cp scripts/build-app.sh scripts/fetch-sherpa.sh scripts/unlock-signing.sh scripts/check-no-seam.sh "$FX/scripts/"
 cp install.sh Info.plist "$FX/"
 cp Sources/Kit/KitSigning.swift "$FX/Sources/Kit/"
+mkdir -p "$FX/Sources/Kit/Reports"
+cp Sources/Kit/Reports/{ReportCapture,ReportHotkeyMonitor,ReportHandoff}.swift "$FX/Sources/Kit/Reports/"
 cp -R Sources/Shared Sources/FanHelper Sources/VoiceHelper Sources/LinkHelper "$FX/Sources/"
 for file in UI/BrowserCatalog UI/BrowserRules BrowserPicker BrowserRouter; do
   cp "Sources/Modules/Browser/$file.swift" "$FX/Sources/Modules/Browser/$file.swift"
@@ -176,16 +178,7 @@ fi
 
 echo "== Браузер: вложенный Utilitumus Links.app"
 app Browser 'print("browser")'
-cat > "$FX/Sources/Apps/Browser/manifest.json" <<'EOF'
-{"helpers":[{
-  "kind": "swift-app",
-  "path": "Contents/Helpers/Utilitumus Links.app",
-  "identifier": "local.utilitumus.links",
-  "executable": "UtilitumusLinks",
-  "info": "Sources/LinkHelper/Info.plist",
-  "sources": ["Sources/LinkHelper/main.swift", "Sources/Modules/Browser/UI/BrowserCatalog.swift", "Sources/Modules/Browser/UI/BrowserRules.swift", "Sources/Modules/Browser/BrowserPicker.swift", "Sources/Modules/Browser/BrowserRouter.swift"]
-}]}
-EOF
+cp Sources/Apps/Browser/manifest.json "$FX/Sources/Apps/Browser/manifest.json"
 if build browser Browser; then
   APP="$OUT/built/Browser.app"
   LINKS="$APP/Contents/Helpers/Utilitumus Links.app"

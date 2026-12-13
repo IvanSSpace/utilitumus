@@ -1794,6 +1794,7 @@ final class ClipboardPanelHost {
         // Пока идёт набор через IME, стрелки и Enter принадлежат ему.
         if let field = panel.firstResponder as? NSTextView, field.hasMarkedText() { return event }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if ReportShortcutGate.openingChord(keyCode: event.keyCode, modifiers: flags) != nil { return event }
         let key = ClipPanelKey(code: event.keyCode, command: flags.contains(.command), control: flags.contains(.control),
                                shift: flags.contains(.shift),
                                text: flags.contains(.command) ? event.charactersIgnoringModifiers : event.characters)

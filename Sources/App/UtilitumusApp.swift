@@ -39,6 +39,8 @@ struct MainView: View {
     @ObservedObject private var modules = ModuleManager.shared
     @ObservedObject private var whatsNew = WhatsNew.shared
     @ObservedObject private var updates = UpdateAll.shared
+    private var reports: ReportService { .shared }
+    @State private var reportHotkeyMonitor: ReportHotkeyMonitor?
     @Environment(\.dsTheme) private var theme
     @AppStorage(DS.sidebarHiddenKey) private var sidebarHidden = false
     /// «О проекте» — не модуль, поэтому отдельный флаг; не сохраняем, окно открывается на модуле.
@@ -61,6 +63,10 @@ struct MainView: View {
     @State private var built: Module?
 
     var body: some View {
+        withReports(mainContent)
+    }
+
+    private var mainContent: some View {
         let fast = (PageMode(rawValue: pageModeRaw) ?? .fast) == .fast
         // Выбранный модуль могли скрыть или выключить: показываем первый из показанных.
         let current = modules.resolve(selection)
@@ -72,7 +78,7 @@ struct MainView: View {
         let onDashboard = showDashboard && !showAbout && !showStore
         let detail = displayed == nil ? nil : (built ?? displayed)
         let pageKey: PageKey = showAbout ? .about : showStore ? .store : (showDashboard ? .dashboard : (displayed.map { .module($0) } ?? .empty))
-        ZStack {
+        return ZStack {
             DSBackground(module: tintModule, neutral: onDashboard || onStore)
             HStack(spacing: 0) {
                 if !sidebarHidden {
@@ -229,6 +235,101 @@ struct MainView: View {
         showAbout ? .about : showStore ? .store : (showDashboard ? .dashboard : (detail.map { .module($0) } ?? .empty))
     }
 
+    private func withReports<Content: View>(_ content: Content) -> some View {
+        content
+            .onAppear {
+                ReportWindowPresenter.shared.bind(service: reports) { openReportEditor() }
+                installReportHotkeys()
+                consumeReportHandoff()
+            }
+            .onDisappear {
+                reportHotkeyMonitor?.stop()
+                reportHotkeyMonitor = nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openReportEditor)) { _ in
+                openReportEditor()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                consumeReportHandoff()
+            }
+            .onReceive(DistributedNotificationCenter.default().publisher(for: .reportHandoffReady)) { _ in
+                consumeReportHandoff()
+            }
+            .onReceive(reports.$isEditorPresented.removeDuplicates()) { presented in
+                if !presented { DispatchQueue.main.async { consumeReportHandoff() } }
+            }
+    }
+
+    private func installReportHotkeys() {
+        guard reportHotkeyMonitor == nil else { return }
+        let monitor = ReportHotkeyMonitor(
+            isEditorOpen: { ReportService.shared.isEditorPresented },
+            isSubmitting: { ReportService.shared.isSubmitting },
+            acceptsWindow: { ReportWindowPresenter.shared.acceptsShortcut(in: $0, editorOpen: reports.isEditorPresented) },
+            onOpenEditor: { openReportEditor() },
+            onSubmitReport: { NotificationCenter.default.post(name: .submitActiveReport, object: nil) }
+        )
+        monitor.start()
+        reportHotkeyMonitor = monitor
+    }
+
+    private func currentReportContext() -> ReportRouteContext {
+        let current = modules.resolve(selection)
+        let displayed = peeked ?? current
+
+        let modal: ReportRegistry.ModalScreen?
+        if modules.settingsShown {
+            modal = .settings
+        } else if updates.listShown {
+            modal = .updates
+        } else if whatsNew.isShown {
+            modal = .whatsNew
+        } else if let info = modules.infoModule {
+            modal = .moduleInfo(info)
+        } else if reports.isHistoryPresented {
+            modal = .reportsHistory
+        } else {
+            modal = nil
+        }
+
+        let page: ReportRegistry.PageScreen
+        if showAbout {
+            page = .about
+        } else if showStore {
+            page = .store
+        } else if showDashboard {
+            page = .home
+        } else if let displayed {
+            page = .module(displayed)
+        } else {
+            page = .empty
+        }
+
+        return ReportRegistry.resolveLauncherContext(
+            modal: modal,
+            page: page,
+            launcherVersion: Updater.shared.currentVersion,
+            installedUtilityVersion: { module in
+                SatelliteRegistry.shared.entries[module]?.installedVersion
+            }
+        )
+    }
+
+    private func openReportEditor() {
+        guard !reports.isEditorPresented else { return }
+        let context = currentReportContext()
+        let presenter = ReportWindowPresenter.shared
+        let source = presenter.activeCapturableWindow()
+        presenter.noteSourceWindow(source)
+        let captured = ReportCapture.captureWindow(source)
+        reports.openNewDraft(context: context, captured: captured)
+    }
+
+    private func consumeReportHandoff() {
+        guard !reports.isEditorPresented else { return }
+        reports.consumePendingHandoff(launcherVersion: Updater.shared.currentVersion)
+    }
+
     @ViewBuilder
     private func page(_ key: PageKey) -> some View {
         switch key {
@@ -286,6 +387,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SatelliteRegistry.shared.start()
         SatelliteRegistry.shared.startMigration()
         AutoUpdate.shared.start()
+        ReportService.shared.utilityVersionProvider = { utilityId in
+            guard let module = Module(rawValue: utilityId) else { return nil }
+            return SatelliteRegistry.shared.entries[module]?.installedVersion
+        }
+        ReportService.shared.observeApplicationLifecycle()
+        ReportService.shared.retryPendingOutbox()
         // Чтобы вкладка с первого открытия показывала настоящее состояние, а не сохранённые настройки.
         RemoteModules.external(ModuleManager.shared).forEach { $0.1.refresh() }
         Updater.shared.check(quiet: true)
@@ -362,6 +469,9 @@ struct AppCommands: Commands {
         CommandGroup(after: .appInfo) {
             Button("Проверить обновления…") { Updater.shared.check() }
             Button("Что нового…") { WhatsNew.shared.isShown = true }
+            Divider()
+            Button("Создать репорт…") { NotificationCenter.default.post(name: .openReportEditor, object: nil) }
+            Button("Репорты…") { ReportService.shared.openHistory() }
         }
         // Свой пункт: системный «Settings…» без локализации в Info.plist был бы английским.
         CommandGroup(replacing: .appSettings) {

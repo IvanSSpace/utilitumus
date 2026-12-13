@@ -27,12 +27,17 @@ TARGET="arm64-apple-macos$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVer
 # Постоянный сертификат «Utilitumus Signing» (локально — ~/.config/utilitumus,
 # в CI — из секретов) даёт одинаковую подпись у всех версий. Нет его — ad-hoc.
 SIGN_NAME="Utilitumus Signing"
-scripts/unlock-signing.sh
-if security find-identity -p codesigning | grep -q "\"$SIGN_NAME\""; then
-  SIGN_ID="$SIGN_NAME"
-else
-  SIGN_ID="-"
-  echo "⚠️  Сертификата «${SIGN_NAME}» нет — подпись ad-hoc, разрешения macOS слетят после пересборки."
+SIGN_ID="-"
+if [ -z "${ADHOC_SIGN:-}" ]; then
+  scripts/unlock-signing.sh
+  if security find-identity -p codesigning | grep -q "\"$SIGN_NAME\""; then
+    SIGN_ID="$SIGN_NAME"
+  else
+    echo "⚠️  Сертификата «${SIGN_NAME}» нет — подпись ad-hoc, разрешения macOS слетят после пересборки."
+  fi
+elif [ -z "${NO_INSTALL:-}" ]; then
+  echo "Для ADHOC_SIGN нужен NO_INSTALL=1." >&2
+  exit 1
 fi
 
 # Список исходников центра, до чистки папки: если scripts/hub-sources.sh упал, сборка останавливается здесь и прошлая сборка цела.
@@ -60,6 +65,7 @@ swiftc -O -target "$TARGET" \
   Sources/LinkHelper/main.swift \
   Sources/Modules/Browser/UI/BrowserCatalog.swift Sources/Modules/Browser/UI/BrowserRules.swift \
   Sources/Modules/Browser/BrowserPicker.swift Sources/Modules/Browser/BrowserRouter.swift \
+  Sources/Kit/Reports/ReportCapture.swift Sources/Kit/Reports/ReportHotkeyMonitor.swift Sources/Kit/Reports/ReportHandoff.swift \
   -framework SwiftUI -framework AppKit
 cp Sources/LinkHelper/Info.plist "$LINKS_APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" "$LINKS_APP/Contents/Info.plist"

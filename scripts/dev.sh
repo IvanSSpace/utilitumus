@@ -235,13 +235,15 @@ helper_fresh() { [ -e "$HC/$1" ] && [ -f "$HC/$1.stamp" ] && [ "$(<"$HC/$1.stamp
 
 HELPER_NOTE=""
 LINKS_FILES=(Sources/LinkHelper/main.swift Sources/Modules/Browser/UI/BrowserCatalog.swift Sources/Modules/Browser/UI/BrowserRules.swift
-  Sources/Modules/Browser/BrowserPicker.swift Sources/Modules/Browser/BrowserRouter.swift Sources/LinkHelper/Info.plist Info.plist)
+  Sources/Modules/Browser/BrowserPicker.swift Sources/Modules/Browser/BrowserRouter.swift
+  Sources/Kit/Reports/ReportCapture.swift Sources/Kit/Reports/ReportHotkeyMonitor.swift Sources/Kit/Reports/ReportHandoff.swift
+  Sources/LinkHelper/Info.plist Info.plist)
 [ ! -f Resources/AppIcon.icns ] || LINKS_FILES+=(Resources/AppIcon.icns)
 STAMP="$(helper_stamp links "${LINKS_FILES[@]}")"
 if ! helper_fresh "Utilitumus Links.app" "$STAMP"; then
   L="$HC/Utilitumus Links.app"
   rm -rf "$L"; mkdir -p "$L/Contents/MacOS" "$L/Contents/Resources"
-  swiftc -O -target "$TARGET" -o "$L/Contents/MacOS/UtilitumusLinks" "${LINKS_FILES[@]:0:5}" -framework SwiftUI -framework AppKit
+  swiftc -O -target "$TARGET" -o "$L/Contents/MacOS/UtilitumusLinks" "${LINKS_FILES[@]:0:8}" -framework SwiftUI -framework AppKit
   cp Sources/LinkHelper/Info.plist "$L/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" "$L/Contents/Info.plist"
   [ ! -f Resources/AppIcon.icns ] || cp Resources/AppIcon.icns "$L/Contents/Resources/"

@@ -320,6 +320,7 @@ struct DSSidebarFooter: View {
     @ObservedObject var updater = Updater.shared
     @ObservedObject private var modules = ModuleManager.shared
     @ObservedObject private var updates = UpdateAll.shared
+    @ObservedObject private var reports = ReportService.shared
     @Binding var showAbout: Bool
     @Binding var showStore: Bool
     @Binding var peeked: Module?
@@ -365,6 +366,11 @@ struct DSSidebarFooter: View {
             }
             // Оформление, Dock и режим страниц; без этой строки туда попадали только через Cmd+, или контекстное меню.
             FooterLink(icon: "gearshape", title: "Настройки") { modules.settingsShown = true }
+            FooterLink(icon: "exclamationmark.bubble",
+                       title: reports.totalHistoryCount > 0 ? "Репорты (\(reports.totalHistoryCount))" : "Репорты",
+                       selected: reports.isHistoryPresented) {
+                reports.openHistory()
+            }
             FooterLink(icon: "info.circle", title: "О проекте", selected: showAbout) { showStore = false; showAbout = true }
             HStack {
                 // Клик по версии — «Обновление стороннего программного обеспечения»: что нового.
