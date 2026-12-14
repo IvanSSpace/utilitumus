@@ -39,7 +39,7 @@ enum VoiceModel: String, CaseIterable, Identifiable {
     var sha256: String {
         switch self {
         case .gigaam: return "f9620a0099019c6afcee26525ef9ed3297fa50dd5691c1902af0c948fc1a470b"
-        case .parakeet: return "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9"
+        case .parakeet: return "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"
         }
     }
 
@@ -47,7 +47,7 @@ enum VoiceModel: String, CaseIterable, Identifiable {
     var sizeBytes: Int64 {
         switch self {
         case .gigaam: return 170_197_019
-        case .parakeet: return 487_211_443
+        case .parakeet: return 488_251_891
         }
     }
 
