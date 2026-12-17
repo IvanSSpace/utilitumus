@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.9.10",
+    "items": [
+      "Исправления по репорту 5306cc0c-f89e-4e6b-9a85-7a59a22279c1 · Clipboard"
+    ]
+  },
+  {
     "version": "0.9.9",
     "items": [
       "Исправления по репорту a011fe33-feb6-44d7-9b6d-c577caf1c809 · Utilitumus"
