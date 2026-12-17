@@ -25,15 +25,13 @@
     },
     {
       "id": "clipboard",
-      "version": "1.4.3",
+      "version": "1.4.4",
       "minHub": "0.6.0",
-      "url": "https://github.com/IvanSSpace/utilitumus/releases/download/clipboard-v1.4.3/Clipboard.zip",
-      "sha256": "d858e39f9d6cbaeb5d7c5d9e4f50bac78d3b9faea4d783e3c5b7c229584d1717",
-      "sizeMB": 2,
+      "url": "https://github.com/IvanSSpace/utilitumus/releases/download/clipboard-v1.4.4/Clipboard.zip",
+      "sha256": "4a1250a3fe915547868ce661a4839ad2946aeda1706800c0b9fe82d2130a405e",
+      "sizeMB": 3,
       "notes": [
-        "Картинки в карточках видны целиком, без обрезки",
-        "Скриншот, скопированный в Finder, показывается с превью. Для Рабочего стола, Документов и Загрузок — кнопка «Показать превью»: macOS один раз спросит доступ к папке",
-        "Новый переключатель «Скрывать панель на снимках и записи экрана» (по умолчанию включён)"
+        "Исправления по репорту 5306cc0c-f89e-4e6b-9a85-7a59a22279c1 · Clipboard"
       ]
     },
     {
