@@ -71,13 +71,13 @@
     },
     {
       "id": "mixer",
-      "version": "1.4.2",
+      "version": "1.4.3",
       "minHub": "0.6.0",
-      "url": "https://github.com/IvanSSpace/utilitumus/releases/download/mixer-v1.4.2/Mixer.zip",
-      "sha256": "9f3070009742f372639bfc8c56e18c6ea65a8a07e18cc3caccef439af710997c",
+      "url": "https://github.com/IvanSSpace/utilitumus/releases/download/mixer-v1.4.3/Mixer.zip",
+      "sha256": "8e4851b607256b5efb6ad591f17df39800e78d3d381f64944b337e646b465a61",
       "sizeMB": 2,
       "notes": [
-        "Исправления по задаче №65 · Mixer"
+        "Исправления по задаче №66 · Mixer"
       ]
     },
     {
