@@ -102,6 +102,9 @@ final class MixerController: MixerModel {
     private var screenVisible: Bool { viewVisible || leased }
     /// Отложенная запись громкостей в UserDefaults (слайдер шлёт десятки значений в секунду).
     private var persistTask: Task<Void, Never>?
+    /// Приложения, у которых ползунок громкости прямо сейчас прошёл через 100 %:
+    /// не сносим и не пересоздаём тап в движении, снимаем его только после отпускания.
+    private var draggingTapIDs: Set<String> = []
 
     private init() {
         volumes = Kit.defaults.dictionary(forKey: Self.volumesKey) as? [String: Double] ?? [:]
@@ -158,12 +161,15 @@ final class MixerController: MixerModel {
         let clamped = min(max(value, 0), MixerEq.maxVolume)
         let before = wantsTap(id)
         if clamped == 1 { volumes[id] = nil } else { volumes[id] = clamped }
-        applyChange(id, wantsTapBefore: before)
+        let keepTap = clamped == 1 && sessions[id]?.tap != nil
+        if keepTap { draggingTapIDs.insert(id) } else { draggingTapIDs.remove(id) }
+        applyChange(id, wantsTapBefore: before, keepExistingTap: keepTap)
         schedulePersist()
     }
 
     func setMuted(_ value: Bool, for id: String) {
         let before = wantsTap(id)
+        draggingTapIDs.remove(id)
         if value { muted.insert(id) } else { muted.remove(id) }
         applyChange(id, wantsTapBefore: before)
         publishValues()
@@ -179,9 +185,48 @@ final class MixerController: MixerModel {
         schedulePersist()
     }
 
+    /// Шаг регуляторов эффектов (лимитер, высота тона, реверберация).
+    func setEffects(_ effects: MixerEffects, for id: String) {
+        guard effects.isValid else { return }
+        let next = equalizer(for: id).withEffects(effects)
+        setEqualizer(next, for: id)
+    }
+
+    /// Сохранить текущие полосы и эффекты как пресет для приложения.
+    func savePreset(for id: String) {
+        let next = equalizer(for: id).savingPreset()
+        guard next.isValid else { return }
+        equalizers[id] = next
+        publishValues()
+        persist()
+    }
+
+    /// Применить ранее сохранённый пресет приложения.
+    func applySavedPreset(for id: String) {
+        let current = equalizer(for: id)
+        guard current.saved != nil else { return }
+        let before = wantsTap(id)
+        let next = current.applyingSavedPreset()
+        equalizers[id] = next == .off ? nil : next
+        applyChange(id, wantsTapBefore: before)
+        publishValues()
+        persist()
+    }
+
+    /// Сбросить полосы и эффекты к ровному виду, не трогая громкость и сохранённый пресет.
+    func resetEffects(for id: String) {
+        let before = wantsTap(id)
+        let next = equalizer(for: id).resettingEffects()
+        equalizers[id] = next == .off ? nil : next
+        applyChange(id, wantsTapBefore: before)
+        publishValues()
+        persist()
+    }
+
     /// Вернуть приложению 100 %, звук и ровный эквалайзер (кнопка в «Настроены заранее»).
     func reset(_ id: String) {
         let before = wantsTap(id)
+        draggingTapIDs.remove(id)
         volumes[id] = nil
         muted.remove(id)
         equalizers[id] = nil
@@ -192,13 +237,23 @@ final class MixerController: MixerModel {
 
     /// Слайдер отпущен: публикуем итоговые значения и пишем на диск сразу.
     func commitVolumes() {
+        releaseDraggingTaps()
         publishValues()
         persist()
     }
 
+    private func releaseDraggingTaps() {
+        guard !draggingTapIDs.isEmpty else { return }
+        let ids = draggingTapIDs
+        draggingTapIDs.removeAll()
+        if ids.contains(where: { sessions[$0]?.tap != nil && !wantsTap($0) }) {
+            processSnapshot()
+        }
+    }
+
     private func wantsTap(_ id: String) -> Bool { volume(for: id) != 1 || muted.contains(id) || equalizer(for: id).isActive }
 
-    private func applyChange(_ id: String, wantsTapBefore: Bool) {
+    private func applyChange(_ id: String, wantsTapBefore: Bool, keepExistingTap: Bool = false) {
         let wants = wantsTap(id)
         guard let session = sessions[id] else {
             // Приложения нет в сессиях: тапа нет, громкость применится, когда оно зазвучит.
@@ -207,9 +262,10 @@ final class MixerController: MixerModel {
             return
         }
         if wants != wantsTapBefore { session.failedAt = nil }
-        if let tap = session.tap, wants {
+        if let tap = session.tap, wants || keepExistingTap {
             tap.setGain(muted.contains(id) ? 0 : Float(volume(for: id)))
-            tap.setEqualizer(equalizer(for: id).soundingBands)
+            let eq = equalizer(for: id)
+            tap.setEqualizer(eq.soundingBands, effects: eq.soundingEffects)
         } else if (session.tap != nil) != wants, wants != wantsTapBefore || session.failedAt == nil {
             // Тап нужно создать или убрать: это уже работа для полного прохода по снимку.
             processSnapshot()
@@ -244,6 +300,7 @@ final class MixerController: MixerModel {
         persistTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
+            self?.releaseDraggingTaps()
             self?.publishValues()
             self?.persist()
         }
@@ -261,6 +318,7 @@ final class MixerController: MixerModel {
     /// приложений вернулся как был.
     func stop() {
         if persistTask != nil { persist() }
+        draggingTapIDs.removeAll()
         timer?.invalidate()
         timer = nil
         unlisten.forEach { $0() }
@@ -494,8 +552,9 @@ final class MixerController: MixerModel {
     }
 
     private func apply(_ key: String, _ session: Session, outputUID: String?, now: Date) {
-        let wanted = wantsTap(key)
+        let wanted = wantsTap(key) || (session.tap != nil && draggingTapIDs.contains(key))
         let gain = muted.contains(key) ? 0 : Float(volume(for: key))
+        let eq = equalizer(for: key)
 
         // Тап прибит к набору процессов и к устройству вывода: изменились — пересобираем.
         if let tap = session.tap,
@@ -514,7 +573,7 @@ final class MixerController: MixerModel {
                 lastError = "Тап не получает звук"
             } else {
                 tap.setGain(gain)
-                tap.setEqualizer(equalizer(for: key).soundingBands)
+                tap.setEqualizer(eq.soundingBands, effects: eq.soundingEffects)
             }
             return
         }
@@ -522,7 +581,8 @@ final class MixerController: MixerModel {
         guard Self.capturing, wanted, let outputUID, !session.objectIDs.isEmpty else { return }
         if let failedAt = session.failedAt, now.timeIntervalSince(failedAt) < Self.retrySeconds { return }
         do {
-            session.tap = try ProcessTap(processObjectIDs: session.objectIDs, outputUID: outputUID, gain: gain, equalizer: equalizer(for: key).soundingBands)
+            session.tap = try ProcessTap(processObjectIDs: session.objectIDs, outputUID: outputUID, gain: gain,
+                                         equalizer: eq.soundingBands, effects: eq.soundingEffects)
             session.failedAt = nil
         } catch {
             session.failedAt = now

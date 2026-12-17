@@ -30,16 +30,31 @@ struct EqEngine {
     private static var bands: Int { 10 }
     private static var stageSize: Int { 5 }
 
-    // Раскладка набора: коэффициенты b0 b1 b2 a1 a2 всех полос, дальше предусиление, доля ограничителя, шаг сглаживания, номер формата.
+    // Раскладка набора: коэффициенты b0 b1 b2 a1 a2 всех полос, дальше предусиление, доля ограничителя,
+    // параметры эффектов (лимитер, высота тона, реверберация), шаг сглаживания, номер формата.
     private static var preamp: Int { 50 }
     private static var limiterShare: Int { 51 }
+    private static var manualLimiterMix: Int { 52 }
+    private static var manualLimiterThreshold: Int { 53 }
+    private static var manualLimiterRelease: Int { 54 }
+    private static var pitchRatio: Int { 55 }
+    private static var pitchMix: Int { 56 }
+    private static var reverbMix: Int { 57 }
+    private static var reverbFeedback: Int { 58 }
+    private static var reverbDamp: Int { 59 }
     /// Сколько значений набора идут плавно.
-    private static var smoothed: Int { 52 }
-    private static var smoothStep: Int { 52 }
-    private static var formatEpoch: Int { 53 }
-    static var setSize: Int { 54 }
+    private static var smoothed: Int { 60 }
+    private static var smoothStep: Int { 60 }
+    private static var formatEpoch: Int { 61 }
+    static var setSize: Int { 62 }
     static var historyPerChannel: Int { 40 }
     static var historySize: Int { maxChannels * historyPerChannel }
+
+    private static var pitchBufSize: Int { 2048 }
+    private static var pitchBufMask: Int { 2047 }
+    private static var pitchWindow: Int { 1024 }
+    private static var reverbPerChannel: Int { 7000 }
+    private static var reverbBufSize: Int { maxChannels * reverbPerChannel }
 
     private static var freshBit: Int32 { 4 }
     private static var settled: Double { 1e-7 }
@@ -61,6 +76,16 @@ struct EqEngine {
     let history: UnsafeMutablePointer<Double>
     /// Писатель: 0 — частота, 1 — номер формата.
     private let writerFormat: UnsafeMutablePointer<Double>
+    /// Огибающая ручного лимитера на канал.
+    private let limiterEnv: UnsafeMutablePointer<Double>
+    /// Кольцевые буферы и состояние сдвига высоты тона на канал.
+    private let pitchBuf: UnsafeMutablePointer<Double>
+    private let pitchWrite: UnsafeMutablePointer<Int>
+    private let pitchPhase: UnsafeMutablePointer<Double>
+    /// Буферы и состояние реверберации (4 гребенчатых + 2 всепропускающих на канал).
+    private let reverbBuf: UnsafeMutablePointer<Double>
+    private let reverbIdx: UnsafeMutablePointer<Int>
+    private let reverbFilt: UnsafeMutablePointer<Double>
 
     init() {
         sets = .allocate(capacity: Self.setSize * 3)
@@ -70,6 +95,13 @@ struct EqEngine {
         current = .allocate(capacity: Self.setSize)
         history = .allocate(capacity: Self.historySize)
         writerFormat = .allocate(capacity: 2)
+        limiterEnv = .allocate(capacity: Self.maxChannels)
+        pitchBuf = .allocate(capacity: Self.maxChannels * Self.pitchBufSize)
+        pitchWrite = .allocate(capacity: Self.maxChannels)
+        pitchPhase = .allocate(capacity: Self.maxChannels)
+        reverbBuf = .allocate(capacity: Self.reverbBufSize)
+        reverbIdx = .allocate(capacity: Self.maxChannels * 6)
+        reverbFilt = .allocate(capacity: Self.maxChannels * 4)
         writer.pointee = 0
         exchange.pointee = 1
         reader[0] = 2
@@ -78,6 +110,13 @@ struct EqEngine {
         writerFormat[0] = 0
         writerFormat[1] = 0
         history.initialize(repeating: 0, count: Self.historySize)
+        limiterEnv.initialize(repeating: 1, count: Self.maxChannels)
+        pitchBuf.initialize(repeating: 0, count: Self.maxChannels * Self.pitchBufSize)
+        pitchWrite.initialize(repeating: 0, count: Self.maxChannels)
+        pitchPhase.initialize(repeating: 0, count: Self.maxChannels)
+        reverbBuf.initialize(repeating: 0, count: Self.reverbBufSize)
+        reverbIdx.initialize(repeating: 0, count: Self.maxChannels * 6)
+        reverbFilt.initialize(repeating: 0, count: Self.maxChannels * 4)
         var slot = 0
         while slot < 3 {
             Self.fillIdentity(sets + slot * Self.setSize, rate: 48000, epoch: 0)
@@ -94,50 +133,83 @@ struct EqEngine {
         current.deallocate()
         history.deallocate()
         writerFormat.deallocate()
+        limiterEnv.deallocate()
+        pitchBuf.deallocate()
+        pitchWrite.deallocate()
+        pitchPhase.deallocate()
+        reverbBuf.deallocate()
+        reverbIdx.deallocate()
+        reverbFilt.deallocate()
     }
 
     // MARK: - Писатель: главный поток
 
     /// Первый набор: до запуска звука, поэтому сразу без перехода.
-    func start(bands: UnsafeBufferPointer<Double>, rate: Double) {
-        publish(bands: bands, rate: rate)
+    func start(bands: UnsafeBufferPointer<Double>, rate: Double,
+               limiterEnabled: Bool = false, limiterThreshold: Double = -1, limiterRelease: Double = 100,
+               pitch: Double = 0, reverbMix: Double = 0, reverbRoom: Double = 50) {
+        publish(bands: bands, rate: rate,
+                limiterEnabled: limiterEnabled, limiterThreshold: limiterThreshold, limiterRelease: limiterRelease,
+                pitch: pitch, reverbMix: reverbMix, reverbRoom: reverbRoom)
         _ = begin(channels: 0)
         current.update(from: target, count: Self.setSize)
         reader[2] = 0
     }
 
     /// Посчитать новый набор и отдать читателю. Другая частота значит новый номер формата: читатель обнулит историю.
-    func publish(bands: UnsafeBufferPointer<Double>, rate: Double) {
+    func publish(bands: UnsafeBufferPointer<Double>, rate: Double,
+                 limiterEnabled: Bool = false, limiterThreshold: Double = -1, limiterRelease: Double = 100,
+                 pitch: Double = 0, reverbMix: Double = 0, reverbRoom: Double = 50) {
         let usable = rate.isFinite && rate > 0 ? rate : 48000
         if writerFormat[0] != usable {
             writerFormat[0] = usable
             writerFormat[1] += 1
         }
         let set = sets + Int(writer.pointee) * Self.setSize
-        Self.fill(set, bands: bands, rate: usable, epoch: writerFormat[1])
+        Self.fill(set, bands: bands, rate: usable, epoch: writerFormat[1],
+                  limiterEnabled: limiterEnabled, limiterThreshold: limiterThreshold, limiterRelease: limiterRelease,
+                  pitch: pitch, reverbMix: reverbMix, reverbRoom: reverbRoom)
         // Замена с барьером: набор виден читателю только целиком. Спорит с нею один читатель, поэтому цикл короткий.
         var old = exchange.pointee
         while !OSAtomicCompareAndSwap32Barrier(old, writer.pointee | Self.freshBit, exchange) { old = exchange.pointee }
         writer.pointee = old & ~Self.freshBit
     }
 
-    /// Набор по значениям полос, без публикации.
-    static func fill(_ set: UnsafeMutablePointer<Double>, bands: UnsafeBufferPointer<Double>, rate: Double, epoch: Double) {
+    /// Набор по значениям полос и эффектов, без публикации.
+    static func fill(_ set: UnsafeMutablePointer<Double>, bands: UnsafeBufferPointer<Double>, rate: Double, epoch: Double,
+                     limiterEnabled: Bool = false, limiterThreshold: Double = -1, limiterRelease: Double = 100,
+                     pitch: Double = 0, reverbMix: Double = 0, reverbRoom: Double = 50) {
         fillIdentity(set, rate: rate, epoch: epoch)
-        var active = false
+        var eqActive = false
         var band = 0
         while band < Self.bands {
             // Сюда значения приходят проверенными; зажим и нули на случай ошибки выше.
             let raw = band < bands.count ? bands[band] : 0
             let gain = raw.isFinite ? (raw > 12 ? 12 : (raw < -12 ? -12 : raw)) : 0
-            if gain != 0 { active = true }
+            if gain != 0 { eqActive = true }
             // И на 0 дБ настоящие коэффициенты, а не единичные: у полки полюса почти на единице, и переход от них к единичному
             // набору был бы почти скачком уже на первых кадрах. Рядом стоящие наборы идут друг к другу ровно.
             biquad(set + band * stageSize, band: band, gain: gain, rate: rate)
             band += 1
         }
+        let clampedThreshDB = limiterThreshold.isFinite ? (limiterThreshold > 0 ? 0 : (limiterThreshold < -12 ? -12 : limiterThreshold)) : -1
+        let clampedReleaseMs = limiterRelease.isFinite ? (limiterRelease > 500 ? 500 : (limiterRelease < 20 ? 20 : limiterRelease)) : 100
+        let clampedPitch = pitch.isFinite ? (pitch > 12 ? 12 : (pitch < -12 ? -12 : pitch)) : 0
+        let clampedReverbMix = reverbMix.isFinite ? (reverbMix > 100 ? 100 : (reverbMix < 0 ? 0 : reverbMix)) : 0
+        let clampedReverbRoom = reverbRoom.isFinite ? (reverbRoom > 100 ? 100 : (reverbRoom < 0 ? 0 : reverbRoom)) : 50
+
+        let fxActive = limiterEnabled || clampedPitch != 0 || clampedReverbMix > 0
+        let active = eqActive || fxActive
         set[preamp] = active ? 1 / peakResponse(set, rate: rate) : 1
         set[limiterShare] = active ? 1 : 0
+        set[manualLimiterMix] = limiterEnabled ? 1 : 0
+        set[manualLimiterThreshold] = limiterEnabled ? pow(10, clampedThreshDB / 20) : 1
+        set[manualLimiterRelease] = exp(-1 / (rate * (clampedReleaseMs / 1000)))
+        set[pitchRatio] = clampedPitch != 0 ? pow(2, clampedPitch / 12) : 1
+        set[pitchMix] = clampedPitch != 0 ? 1 : 0
+        set[Self.reverbMix] = (clampedReverbMix / 100) * 0.65
+        set[reverbFeedback] = 0.55 + 0.37 * (clampedReverbRoom / 100)
+        set[reverbDamp] = 0.25
     }
 
     /// Наибольшее усиление всей цепочки по сетке частот, не меньше 1. Соседние полосы через октаву складываются: все +12 дают около
@@ -178,6 +250,11 @@ struct EqEngine {
             band += 1
         }
         set[preamp] = 1
+        set[manualLimiterThreshold] = 1
+        set[manualLimiterRelease] = exp(-1 / (rate * 0.1))
+        set[pitchRatio] = 1
+        set[reverbFeedback] = 0.735
+        set[reverbDamp] = 0.25
         set[smoothStep] = 1 - exp(-1 / (rate * 0.005))
         set[formatEpoch] = epoch
     }
@@ -313,6 +390,100 @@ struct EqEngine {
         // NaN, бесконечность и огромные значения со входа прошли все полосы и лежат в истории: стираем, на выходе тишина.
         if !(x > -1e6 && x < 1e6) {
             memset(memory, 0, Self.historyPerChannel * MemoryLayout<Double>.size)
+            limiterEnv[channel] = 1
+            return 0
+        }
+        // Сдвиг высоты тона (двухголовая линия задержки с гладким окном).
+        let pMix = current[Self.pitchMix]
+        if pMix > 1e-5 {
+            let pBuf = pitchBuf + channel * Self.pitchBufSize
+            let wIdx = pitchWrite[channel]
+            pBuf[wIdx] = x
+            pitchWrite[channel] = (wIdx + 1) & Self.pitchBufMask
+            let window = Double(Self.pitchWindow)
+            var ph = pitchPhase[channel] + (1.0 - current[Self.pitchRatio]) / window
+            if ph >= 1.0 { ph -= 1.0 } else if ph < 0.0 { ph += 1.0 }
+            pitchPhase[channel] = ph
+            let ph2 = ph >= 0.5 ? ph - 0.5 : ph + 0.5
+            let p1 = Double(wIdx) - (ph * window + 1.0)
+            let i1 = Int(floor(p1))
+            let f1 = p1 - Double(i1)
+            let s1 = pBuf[i1 & Self.pitchBufMask] * (1.0 - f1) + pBuf[(i1 + 1) & Self.pitchBufMask] * f1
+            let p2 = Double(wIdx) - (ph2 * window + 1.0)
+            let i2 = Int(floor(p2))
+            let f2 = p2 - Double(i2)
+            let s2 = pBuf[i2 & Self.pitchBufMask] * (1.0 - f2) + pBuf[(i2 + 1) & Self.pitchBufMask] * f2
+            let t1 = ph < 0.5 ? ph * 2.0 : (1.0 - ph) * 2.0
+            let w1 = t1 * t1 * (3.0 - 2.0 * t1)
+            let pitched = s1 * w1 + s2 * (1.0 - w1)
+            x = x + (pitched - x) * pMix
+        }
+        // Реверберация: 4 параллельных гребенчатых фильтра с демпфированием и 2 всепропускающих.
+        let rMix = current[Self.reverbMix]
+        if rMix > 1e-5 {
+            let rBase = reverbBuf + channel * Self.reverbPerChannel
+            let rIdx = reverbIdx + channel * 6
+            let rFilt = reverbFilt + channel * 4
+            let fb = current[Self.reverbFeedback]
+            let damp = current[Self.reverbDamp]
+            let invDamp = 1.0 - damp
+            let odd = channel & 1
+            var offset = 0
+            var wet = 0.0
+            var comb = 0
+            while comb < 4 {
+                let len = Self.reverbDelay(comb, odd: odd)
+                let buf = rBase + offset
+                var idx = rIdx[comb]
+                let out = buf[idx]
+                var filt = out * invDamp + rFilt[comb] * damp
+                if filt > -Self.silence && filt < Self.silence { filt = 0 }
+                rFilt[comb] = filt
+                var nextVal = x * 0.25 + filt * fb
+                if nextVal > -Self.silence && nextVal < Self.silence { nextVal = 0 }
+                buf[idx] = nextVal
+                idx += 1
+                if idx >= len { idx = 0 }
+                rIdx[comb] = idx
+                wet += out
+                offset += len
+                comb += 1
+            }
+            var ap = 0
+            while ap < 2 {
+                let len = Self.reverbDelay(4 + ap, odd: odd)
+                let buf = rBase + offset
+                var idx = rIdx[4 + ap]
+                let delayed = buf[idx]
+                var nextVal = wet + delayed * 0.5
+                if nextVal > -Self.silence && nextVal < Self.silence { nextVal = 0 }
+                buf[idx] = nextVal
+                idx += 1
+                if idx >= len { idx = 0 }
+                rIdx[4 + ap] = idx
+                wet = delayed - wet * 0.5
+                offset += len
+                ap += 1
+            }
+            x = x * (1.0 - rMix * 0.35) + wet * rMix
+        }
+        // Ручной лимитер с плавной атакой и отпусканием.
+        let limMix = current[Self.manualLimiterMix]
+        if limMix > 1e-5 {
+            let thresh = current[Self.manualLimiterThreshold]
+            let absX = x < 0 ? -x : x
+            let targetGain = absX > thresh ? thresh / absX : 1.0
+            var env = limiterEnv[channel]
+            if targetGain < env {
+                env += (targetGain - env) * 0.25
+            } else {
+                env = targetGain + (env - targetGain) * current[Self.manualLimiterRelease]
+            }
+            limiterEnv[channel] = env
+            x = x + (x * env - x) * limMix
+        }
+        if !(x > -1e6 && x < 1e6) {
+            clearChannelEffects(channel)
             return 0
         }
         let limited = Self.softLimit(x)
@@ -336,8 +507,40 @@ struct EqEngine {
         if set[Self.limiterShare] == 0 { clearHistory() }
     }
 
+    @inline(__always) private static func reverbDelay(_ stage: Int, odd: Int) -> Int {
+        switch stage {
+        case 0: return odd == 0 ? 1557 : 1583
+        case 1: return odd == 0 ? 1617 : 1637
+        case 2: return odd == 0 ? 1491 : 1511
+        case 3: return odd == 0 ? 1422 : 1447
+        case 4: return odd == 0 ? 225 : 241
+        default: return odd == 0 ? 556 : 571
+        }
+    }
+
+    private func clearChannelEffects(_ channel: Int) {
+        limiterEnv[channel] = 1
+        memset(pitchBuf + channel * Self.pitchBufSize, 0, Self.pitchBufSize * MemoryLayout<Double>.size)
+        pitchWrite[channel] = 0
+        pitchPhase[channel] = 0
+        memset(reverbBuf + channel * Self.reverbPerChannel, 0, Self.reverbPerChannel * MemoryLayout<Double>.size)
+        memset(reverbIdx + channel * 6, 0, 6 * MemoryLayout<Int>.size)
+        memset(reverbFilt + channel * 4, 0, 4 * MemoryLayout<Double>.size)
+    }
+
     private func clearHistory() {
         memset(history, 0, Self.historySize * MemoryLayout<Double>.size)
+        var c = 0
+        while c < Self.maxChannels {
+            limiterEnv[c] = 1
+            c += 1
+        }
+        memset(pitchBuf, 0, Self.maxChannels * Self.pitchBufSize * MemoryLayout<Double>.size)
+        memset(pitchWrite, 0, Self.maxChannels * MemoryLayout<Int>.size)
+        memset(pitchPhase, 0, Self.maxChannels * MemoryLayout<Double>.size)
+        memset(reverbBuf, 0, Self.reverbBufSize * MemoryLayout<Double>.size)
+        memset(reverbIdx, 0, Self.maxChannels * 6 * MemoryLayout<Int>.size)
+        memset(reverbFilt, 0, Self.maxChannels * 4 * MemoryLayout<Double>.size)
     }
 
     /// Ниже порога без изменений, выше плавно к единице: наклон на пороге 1, щелчка нет.

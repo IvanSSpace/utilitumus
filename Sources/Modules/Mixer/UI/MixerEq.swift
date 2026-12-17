@@ -11,6 +11,21 @@ enum MixerEq {
     static let bandTitles = ["32", "64", "125", "250", "500", "1к", "2к", "4к", "8к", "16к"]
     static let flat = [Double](repeating: 0, count: bandCount)
     static let customID = "custom"
+    static let savedPresetID = "saved"
+
+    static let minLimiterThreshold = -12.0
+    static let maxLimiterThreshold = 0.0
+    static let defaultLimiterThreshold = -1.0
+    static let minLimiterRelease = 20.0
+    static let maxLimiterRelease = 500.0
+    static let defaultLimiterRelease = 100.0
+    static let minPitch = -12.0
+    static let maxPitch = 12.0
+    static let minReverbMix = 0.0
+    static let maxReverbMix = 100.0
+    static let minReverbRoom = 0.0
+    static let maxReverbRoom = 100.0
+    static let defaultReverbRoom = 50.0
 
     struct Preset {
         let id: String
@@ -41,18 +56,60 @@ enum MixerEq {
     static func isFlat(_ bands: [Double]) -> Bool { bands.allSatisfy { $0 == 0 } }
 }
 
-/// Эквалайзер одного приложения: на связи и на диске. Выключатель не трогает значения.
+/// Эффекты одного приложения: лимитер, высота тона, реверберация.
+struct MixerEffects: Codable, Equatable, Sendable {
+    var limiterEnabled: Bool = false
+    var limiterThreshold: Double = MixerEq.defaultLimiterThreshold
+    var limiterRelease: Double = MixerEq.defaultLimiterRelease
+    var pitch: Double = 0
+    var reverbMix: Double = 0
+    var reverbRoom: Double = MixerEq.defaultReverbRoom
+
+    static let off = MixerEffects()
+
+    var isValid: Bool {
+        limiterThreshold.isFinite && limiterThreshold >= MixerEq.minLimiterThreshold && limiterThreshold <= MixerEq.maxLimiterThreshold
+            && limiterRelease.isFinite && limiterRelease >= MixerEq.minLimiterRelease && limiterRelease <= MixerEq.maxLimiterRelease
+            && pitch.isFinite && pitch >= MixerEq.minPitch && pitch <= MixerEq.maxPitch
+            && reverbMix.isFinite && reverbMix >= MixerEq.minReverbMix && reverbMix <= MixerEq.maxReverbMix
+            && reverbRoom.isFinite && reverbRoom >= MixerEq.minReverbRoom && reverbRoom <= MixerEq.maxReverbRoom
+    }
+
+    var isActive: Bool { limiterEnabled || pitch != 0 || reverbMix > 0 }
+
+    /// При выключенных значениях по умолчанию на диске и по связи поле не передаётся.
+    var normalized: MixerEffects? { self == .off ? nil : self }
+}
+
+/// Сохранённый пресет для конкретного приложения: полосы и эффекты.
+struct MixerSavedPreset: Codable, Equatable, Sendable {
+    var bands: [Double]
+    var effects: MixerEffects? = nil
+
+    var isValid: Bool { MixerEq.isValid(bands) && (effects?.isValid ?? true) }
+}
+
+/// Эквалайзер и эффекты одного приложения: на связи и на диске. Выключатель не трогает значения.
 struct MixerEqSetting: Codable, Equatable, Sendable {
     var enabled: Bool
     var preset: String
     var bands: [Double]
+    var effects: MixerEffects? = nil
+    var saved: MixerSavedPreset? = nil
 
     /// Приложение, которое никто не настраивал.
     static let off = MixerEqSetting(enabled: false, preset: "flat", bands: MixerEq.flat)
 
-    var isValid: Bool { MixerEq.isValid(bands) && MixerEq.isKnownPreset(preset) }
+    var resolvedEffects: MixerEffects { effects ?? .off }
+    var soundingEffects: MixerEffects { enabled ? resolvedEffects : .off }
+
+    var isValid: Bool {
+        let base = MixerEq.isValid(bands) && MixerEq.isKnownPreset(preset)
+        let presetValid = base || (MixerEq.isValid(bands) && preset == MixerEq.savedPresetID && saved != nil)
+        return presetValid && (effects?.isValid ?? true) && (saved?.isValid ?? true)
+    }
     /// Меняет ли он звук. Только такому нужен тап и подсветка кнопки.
-    var isActive: Bool { enabled && !MixerEq.isFlat(bands) }
+    var isActive: Bool { enabled && (!MixerEq.isFlat(bands) || resolvedEffects.isActive) }
     /// Что идёт в фильтры: выключенный и ровный одно и то же, обход.
     var soundingBands: [Double] { enabled ? bands : MixerEq.flat }
 
@@ -69,6 +126,40 @@ struct MixerEqSetting: Codable, Equatable, Sendable {
         var next = self
         next.preset = preset.id
         if let bands = preset.bands { next.bands = bands }
+        return next
+    }
+
+    /// Обновление эффектов без изменения полос эквалайзера.
+    func withEffects(_ nextEffects: MixerEffects) -> MixerEqSetting {
+        var next = self
+        next.effects = nextEffects.normalized
+        return next
+    }
+
+    /// Сохранить текущие полосы и эффекты как пресет этого приложения.
+    func savingPreset() -> MixerEqSetting {
+        var next = self
+        next.saved = MixerSavedPreset(bands: bands, effects: resolvedEffects.normalized)
+        next.preset = MixerEq.savedPresetID
+        return next
+    }
+
+    /// Применить ранее сохранённый пресет этого приложения.
+    func applyingSavedPreset() -> MixerEqSetting {
+        guard let saved else { return self }
+        var next = self
+        next.bands = saved.bands
+        next.effects = saved.effects?.normalized
+        next.preset = MixerEq.savedPresetID
+        return next
+    }
+
+    /// Сбросить полосы и эффекты к ровному виду, сохранив переключатель и сохранённый пресет.
+    func resettingEffects() -> MixerEqSetting {
+        var next = self
+        next.preset = "flat"
+        next.bands = MixerEq.flat
+        next.effects = nil
         return next
     }
 }

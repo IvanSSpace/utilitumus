@@ -32,10 +32,29 @@ extension MixerController {
         case .commitVolumes:
             commitVolumes()
         case .setEqualizer(let id, let enabled, let preset, let bands):
-            let setting = MixerEqSetting(enabled: enabled, preset: preset, bands: bands)
+            var setting = equalizer(for: id)
+            setting.enabled = enabled
+            setting.preset = preset
+            setting.bands = bands
             guard setting.isValid else { return "Таких значений эквалайзера нет" }
             guard issued(id) else { return unknown }
             setEqualizer(setting, for: id)
+        case .setEffects(let id, let limiterEnabled, let limiterThreshold, let limiterRelease, let pitch, let reverbMix, let reverbRoom):
+            let fx = MixerEffects(limiterEnabled: limiterEnabled, limiterThreshold: limiterThreshold, limiterRelease: limiterRelease,
+                                  pitch: pitch, reverbMix: reverbMix, reverbRoom: reverbRoom)
+            guard fx.isValid else { return "Таких значений эффектов нет" }
+            guard issued(id) else { return unknown }
+            setEffects(fx, for: id)
+        case .savePreset(let id):
+            guard issued(id) else { return unknown }
+            savePreset(for: id)
+        case .applySavedPreset(let id):
+            guard issued(id) else { return unknown }
+            guard equalizer(for: id).saved != nil else { return "Для приложения нет сохранённого пресета" }
+            applySavedPreset(for: id)
+        case .resetEffects(let id):
+            guard issued(id) else { return unknown }
+            resetEffects(for: id)
         }
         return nil
     }

@@ -214,7 +214,9 @@ func wirePure() {
     check((try? JSONDecoder().decode(MixerState.self, from: Data(old.utf8))) != nil, "без lastError и с новым полем состояние читается")
 
     let actions: [MixerAction] = [.setVolume(id: "com.a/b", value: 0.57), .setVolume(id: "exe:x", value: 1.0 / 3), .setMuted(id: "com.a", muted: true),
-                                  .reset(id: "com.a"), .commitVolumes, .setEqualizer(id: "com.a", enabled: true, preset: "custom", bands: [6, -3.5, 0, 12, -12, 1, 2, 3, 4, 5]), .setEqualizer(id: "exe:x", enabled: false, preset: "flat", bands: MixerEq.flat)]
+                                  .reset(id: "com.a"), .commitVolumes, .setEqualizer(id: "com.a", enabled: true, preset: "custom", bands: [6, -3.5, 0, 12, -12, 1, 2, 3, 4, 5]), .setEqualizer(id: "exe:x", enabled: false, preset: "flat", bands: MixerEq.flat),
+                                  .setEffects(id: "com.a", limiterEnabled: true, limiterThreshold: -4.5, limiterRelease: 120, pitch: -2.5, reverbMix: 35, reverbRoom: 65),
+                                  .savePreset(id: "com.a"), .applySavedPreset(id: "com.a"), .resetEffects(id: "com.a")]
     for action in actions {
         let text = String(decoding: sorted(action), as: UTF8.self)
         check(wireDecoded(text) == action, "действие переживает кодирование: \(text)")
@@ -292,6 +294,8 @@ func compatibility() {
     // Самое длинное настоящее действие укладывается в предел связи.
     let longest = LinkWire.encoded(MixerAction.setEqualizer(id: String(repeating: "a", count: 255), enabled: false, preset: "bass_boosted", bands: [Double](repeating: -11.5, count: 10)))
     check(longest.count < 512, "действие с id из 255 байт и bass_boosted: \(longest.count) байт, предел 512")
+    let longestFx = LinkWire.encoded(MixerAction.setEffects(id: String(repeating: "a", count: 255), limiterEnabled: true, limiterThreshold: -11.5, limiterRelease: 500, pitch: -11.5, reverbMix: 100, reverbRoom: 100))
+    check(longestFx.count < 512, "действие эффектов с id из 255 байт: \(longestFx.count) байт, предел 512")
 }
 
 // MARK: - Проверки контроллера
@@ -397,6 +401,15 @@ func compatibility() {
     check(send("com.c.idle", .off) == nil && c.handle(.commitVolumes) == nil && MixerEqSettings.read(from: mixerStandDefaults) == ["com.a.music": off], "ненастроенного на диске нет")
     let bassBoosted = MixerEqSetting(enabled: true, preset: "bass_boosted", bands: MixerEq.presets.first { $0.id == "bass_boosted" }!.bands!)
     check(send("com.a.music", bassBoosted) == nil && c.equalizer(for: "com.a.music") == bassBoosted, "режим Bass Boosted принят")
+    // Эффекты, сохранение и сброс пресета приложения.
+    let fx = MixerEffects(limiterEnabled: true, limiterThreshold: -4, limiterRelease: 120, pitch: 2.5, reverbMix: 30, reverbRoom: 60)
+    check(c.handle(.setEffects(id: "com.a.music", limiterEnabled: true, limiterThreshold: -4, limiterRelease: 120, pitch: 2.5, reverbMix: 30, reverbRoom: 60)) == nil, "эффекты приняты")
+    check(c.equalizer(for: "com.a.music").resolvedEffects == fx, "эффекты видны в контроллере")
+    check(c.handle(.setEffects(id: "com.a.music", limiterEnabled: true, limiterThreshold: -99, limiterRelease: 100, pitch: 0, reverbMix: 0, reverbRoom: 50)) != nil, "эффекты вне диапазона отвергнуты")
+    check(c.handle(.applySavedPreset(id: "com.a.music")) != nil, "применение отсутствующего сохранённого пресета отвергнуто")
+    check(c.handle(.savePreset(id: "com.a.music")) == nil && c.equalizer(for: "com.a.music").preset == MixerEq.savedPresetID && c.equalizer(for: "com.a.music").saved != nil, "пресет приложения сохранён")
+    check(c.handle(.resetEffects(id: "com.a.music")) == nil && MixerEq.isFlat(c.equalizer(for: "com.a.music").bands) && c.equalizer(for: "com.a.music").effects == nil && c.equalizer(for: "com.a.music").saved != nil, "сброс эффектов очищает полосы и эффекты, но хранит сохранённый пресет")
+    check(c.handle(.applySavedPreset(id: "com.a.music")) == nil && c.equalizer(for: "com.a.music").bands == bassBoosted.bands && c.equalizer(for: "com.a.music").resolvedEffects == fx, "сохранённый пресет восстанавливает полосы и эффекты")
     check(c.handle(.reset(id: "com.a.music")) == nil && c.equalizer(for: "com.a.music") == .off && MixerEqSettings.read(from: mixerStandDefaults).isEmpty, "reset снимает и эквалайзер")
     // Громкости на месте: старая версия читает свой ключ.
     check(c.handle(.setVolume(id: "com.a.music", value: 0.5)) == nil && c.handle(.commitVolumes) == nil && persisted()["com.a.music"] == 0.5, "ключ громкостей прежний")
@@ -486,6 +499,10 @@ func installedNotRunning() -> (id: String, path: String)? {
     func setVolume(_ value: Double, for id: String) {}
     func setMuted(_ value: Bool, for id: String) {}
     func setEqualizer(_ setting: MixerEqSetting, for id: String) { equalizerCalls.append(setting) }
+    func setEffects(_ effects: MixerEffects, for id: String) {}
+    func savePreset(for id: String) {}
+    func applySavedPreset(for id: String) {}
+    func resetEffects(for id: String) {}
     func reset(_ id: String) {}
     func commitVolumes() { commits += 1 }
     func setScreenVisible(_ value: Bool) { visibility.append(value) }

@@ -24,14 +24,30 @@ final class RemoteMixerModel: RemoteModuleModel<MixerState, MixerAction>, MixerM
                        case .commitVolumes: break
                        // Строка без `eq` — старый Микшер: показывать там нечего.
                        case .setEqualizer(let id, let enabled, let preset, let bands):
-                           let setting = MixerEqSetting(enabled: enabled, preset: preset, bands: bands)
-                           if setting.isValid { edit(id) { if $0.eq != nil { $0.eq = setting } } }
+                           edit(id) { row in
+                               guard var current = row.eq else { return }
+                               current.enabled = enabled
+                               current.preset = preset
+                               current.bands = bands
+                               if current.isValid { row.eq = current }
+                           }
+                       case .setEffects(let id, let limiterEnabled, let limiterThreshold, let limiterRelease, let pitch, let reverbMix, let reverbRoom):
+                           let fx = MixerEffects(limiterEnabled: limiterEnabled, limiterThreshold: limiterThreshold, limiterRelease: limiterRelease,
+                                                 pitch: pitch, reverbMix: reverbMix, reverbRoom: reverbRoom)
+                           if fx.isValid { edit(id) { if let current = $0.eq { $0.eq = current.withEffects(fx) } } }
+                       case .savePreset(let id):
+                           edit(id) { if let current = $0.eq { $0.eq = current.savingPreset() } }
+                       case .applySavedPreset(let id):
+                           edit(id) { if let current = $0.eq, current.saved != nil { $0.eq = current.applyingSavedPreset() } }
+                       case .resetEffects(let id):
+                           edit(id) { if let current = $0.eq { $0.eq = current.resettingEffects() } }
                        }
                    },
                    coalesceKey: { action in
                        switch action {
                        case .setVolume(let id, _): return "volume:" + id
                        case .setEqualizer(let id, _, _, _): return "equalizer:" + id
+                       case .setEffects(let id, _, _, _, _, _, _): return "effects:" + id
                        default: return nil
                        }
                    })
@@ -53,6 +69,14 @@ final class RemoteMixerModel: RemoteModuleModel<MixerState, MixerAction>, MixerM
     func setEqualizer(_ setting: MixerEqSetting, for id: String) {
         send(.setEqualizer(id: id, enabled: setting.enabled, preset: setting.preset, bands: setting.bands))
     }
+    func setEffects(_ effects: MixerEffects, for id: String) {
+        send(.setEffects(id: id, limiterEnabled: effects.limiterEnabled, limiterThreshold: effects.limiterThreshold,
+                         limiterRelease: effects.limiterRelease, pitch: effects.pitch, reverbMix: effects.reverbMix,
+                         reverbRoom: effects.reverbRoom))
+    }
+    func savePreset(for id: String) { send(.savePreset(id: id)) }
+    func applySavedPreset(for id: String) { send(.applySavedPreset(id: id)) }
+    func resetEffects(for id: String) { send(.resetEffects(id: id)) }
     func reset(_ id: String) { send(.reset(id: id)) }
     func commitVolumes() { send(.commitVolumes) }
     func setScreenVisible(_ value: Bool) {}

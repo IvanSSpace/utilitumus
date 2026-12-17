@@ -29,6 +29,10 @@ private struct MixerRow: View, Equatable {
     let onCommit: () -> Void
     let onToggleMute: () -> Void
     let onEqualizer: (MixerEqSetting) -> Void
+    let onEffects: (MixerEffects) -> Void
+    let onSavePreset: () -> Void
+    let onApplySavedPreset: () -> Void
+    let onResetEffects: () -> Void
     @Environment(\.dsTint) private var tint
     /// Значение под пальцем: слайдер двигается сразу, а список публикуется позже.
     @State private var dragging: Double?
@@ -47,6 +51,18 @@ private struct MixerRow: View, Equatable {
                 EqualizerPanel(setting: eq, onChange: { setting in
                     draggingEq = setting
                     onEqualizer(setting)
+                }, onEffectsChange: { fx in
+                    draggingEq = eq.withEffects(fx)
+                    onEffects(fx)
+                }, onSavePreset: {
+                    draggingEq = eq.savingPreset()
+                    onSavePreset()
+                }, onApplySavedPreset: {
+                    draggingEq = eq.applyingSavedPreset()
+                    onApplySavedPreset()
+                }, onResetEffects: {
+                    draggingEq = eq.resettingEffects()
+                    onResetEffects()
                 }, onCommit: {
                     onCommit()
                     draggingEq = nil
@@ -136,21 +152,74 @@ private struct EqualizerButton: View {
     }
 }
 
-/// Раскрытая часть строки, на всю её ширину: выключатель и режим, ниже регуляторы полос.
+private enum EffectTab: CaseIterable, Identifiable {
+    case equalizer, limiter, pitch, reverb
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .equalizer: return "Эквалайзер"
+        case .limiter: return "Лимитер"
+        case .pitch: return "Высота"
+        case .reverb: return "Реверб"
+        }
+    }
+}
+
+/// Раскрытая часть строки, на всю её ширину: общий выключатель и вкладки эффектов, регуляторы, сброс и пресеты.
 private struct EqualizerPanel: View {
     let setting: MixerEqSetting
     let onChange: (MixerEqSetting) -> Void
+    let onEffectsChange: (MixerEffects) -> Void
+    let onSavePreset: () -> Void
+    let onApplySavedPreset: () -> Void
+    let onResetEffects: () -> Void
     let onCommit: () -> Void
+    @Environment(\.dsTint) private var tint
+    @State private var tab: EffectTab = .equalizer
 
     private func change(_ next: MixerEqSetting) {
         onChange(next)
         onCommit()
     }
 
-    private var presetTitle: String { MixerEq.presets.first { $0.id == setting.preset }?.title ?? "" }
+    private var effects: MixerEffects { setting.resolvedEffects }
+
+    private var hasAnyEffect: Bool { !MixerEq.isFlat(setting.bands) || effects.isActive }
+
+    private var matchesSaved: Bool {
+        guard let saved = setting.saved else { return false }
+        return saved.bands == setting.bands && saved.effects == effects.normalized
+    }
+
+    private func tabActive(_ t: EffectTab) -> Bool {
+        guard setting.enabled else { return false }
+        switch t {
+        case .equalizer: return !MixerEq.isFlat(setting.bands)
+        case .limiter: return effects.limiterEnabled
+        case .pitch: return effects.pitch != 0
+        case .reverb: return effects.reverbMix > 0
+        }
+    }
+
+    private var presetTitle: String {
+        if setting.preset == MixerEq.savedPresetID, setting.saved != nil { return "Сохранённый" }
+        return MixerEq.presets.first { $0.id == setting.preset }?.title ?? ""
+    }
 
     private var presetMenu: some View {
         Menu {
+            if setting.saved != nil {
+                Button {
+                    onApplySavedPreset()
+                } label: {
+                    if setting.preset == MixerEq.savedPresetID {
+                        Label("Сохранённый", systemImage: "checkmark")
+                    } else {
+                        Text("Сохранённый")
+                    }
+                }
+                Divider()
+            }
             ForEach(MixerEq.presets, id: \.id) { preset in
                 Button {
                     change(setting.choosing(preset))
@@ -159,8 +228,8 @@ private struct EqualizerPanel: View {
                 }
             }
         } label: {
-            HStack(spacing: 8) {
-                Text(presetTitle).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white.opacity(0.92))
+            HStack(spacing: 6) {
+                Text(presetTitle).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.92))
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.6))
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -172,35 +241,212 @@ private struct EqualizerPanel: View {
         .fixedSize()
     }
 
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(EffectTab.allCases) { item in
+                let selected = tab == item
+                Button {
+                    tab = item
+                } label: {
+                    HStack(spacing: 5) {
+                        if tabActive(item) {
+                            Circle().fill(tint).frame(width: 5, height: 5)
+                        }
+                        Text(item.title)
+                            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                            .foregroundStyle(.white.opacity(selected ? 0.94 : 0.6))
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.white.opacity(selected ? 0.12 : 0)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.05)))
+    }
+
+    private var equalizerBody: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<MixerEq.bandCount, id: \.self) { band in
+                EqualizerSlider(title: MixerEq.bandTitles[band], value: setting.bands[band], onChange: { value in
+                    onChange(setting.editing(band: band, to: value))
+                }, onCommit: onCommit)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func effectSliderRow(title: String, valueText: String, value: Double, range: ClosedRange<Double>, step: Double,
+                                 enabled: Bool = true, onReset: (() -> Void)? = nil, onChange: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(width: 118, alignment: .leading)
+            Slider(value: Binding(
+                get: { value },
+                set: { raw in
+                    let snapped = (raw / step).rounded() * step
+                    let clamped = min(max(snapped, range.lowerBound), range.upperBound)
+                    if clamped != value { onChange(clamped) }
+                }
+            ), in: range, onEditingChanged: { editing in
+                if !editing { onCommit() }
+            })
+            .tint(tint)
+            .controlSize(.small)
+            .disabled(!enabled)
+            Text(valueText)
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(width: 58, alignment: .trailing)
+            if let onReset {
+                Button("0") {
+                    onReset()
+                    onCommit()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.white.opacity(0.08)))
+                .help("Вернуть 0")
+            }
+        }
+        .opacity(enabled ? 1 : 0.45)
+    }
+
+    private var limiterBody: some View {
+        let fx = effects
+        let threshText = (fx.limiterThreshold == 0 ? "0" : "−" + abs(fx.limiterThreshold).formatted(.number.precision(.fractionLength(0...1)))) + " дБ"
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                DSToggle("Лимитер", isOn: Binding(get: { fx.limiterEnabled }, set: { on in
+                    var next = fx
+                    next.limiterEnabled = on
+                    onEffectsChange(next)
+                    onCommit()
+                }))
+                Text("Ограничивать пики").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
+                Spacer()
+                Text("Защита до 400 % активна всегда").font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
+            }
+            effectSliderRow(title: "Порог", valueText: threshText, value: fx.limiterThreshold,
+                            range: MixerEq.minLimiterThreshold...MixerEq.maxLimiterThreshold, step: 0.5,
+                            enabled: fx.limiterEnabled) { v in
+                var next = fx
+                next.limiterThreshold = v
+                onEffectsChange(next)
+            }
+            effectSliderRow(title: "Отпускание", valueText: "\(Int(fx.limiterRelease.rounded())) мс", value: fx.limiterRelease,
+                            range: MixerEq.minLimiterRelease...MixerEq.maxLimiterRelease, step: 10,
+                            enabled: fx.limiterEnabled) { v in
+                var next = fx
+                next.limiterRelease = v
+                onEffectsChange(next)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var pitchBody: some View {
+        let fx = effects
+        let pitchText = fx.pitch == 0
+            ? "0 пт"
+            : (fx.pitch > 0 ? "+" : "−") + abs(fx.pitch).formatted(.number.precision(.fractionLength(0...1))) + " пт"
+        return VStack(alignment: .leading, spacing: 10) {
+            effectSliderRow(title: "Высота тона", valueText: pitchText, value: fx.pitch,
+                            range: MixerEq.minPitch...MixerEq.maxPitch, step: 0.5,
+                            onReset: fx.pitch != 0 ? {
+                                var next = fx
+                                next.pitch = 0
+                                onEffectsChange(next)
+                            } : nil) { v in
+                var next = fx
+                next.pitch = v
+                onEffectsChange(next)
+            }
+            Text("Сдвиг в полутонах в реальном времени без изменения скорости.")
+                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
+        }
+        .padding(.vertical, 14)
+    }
+
+    private var reverbBody: some View {
+        let fx = effects
+        return VStack(alignment: .leading, spacing: 10) {
+            effectSliderRow(title: "Уровень", valueText: "\(Int(fx.reverbMix.rounded())) %", value: fx.reverbMix,
+                            range: MixerEq.minReverbMix...MixerEq.maxReverbMix, step: 1) { v in
+                var next = fx
+                next.reverbMix = v
+                onEffectsChange(next)
+            }
+            effectSliderRow(title: "Размер комнаты", valueText: "\(Int(fx.reverbRoom.rounded())) %", value: fx.reverbRoom,
+                            range: MixerEq.minReverbRoom...MixerEq.maxReverbRoom, step: 1,
+                            enabled: fx.reverbMix > 0) { v in
+                var next = fx
+                next.reverbRoom = v
+                onEffectsChange(next)
+            }
+        }
+        .padding(.vertical, 14)
+    }
+
+    private func panelAction(_ title: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(disabled ? 0.35 : 0.85))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.1)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .disabled(disabled)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                DSToggle("Эквалайзер", isOn: Binding(get: { setting.enabled }, set: {
+                DSToggle("Эффекты", isOn: Binding(get: { setting.enabled }, set: {
                     var next = setting
                     next.enabled = $0
                     change(next)
                 }))
-                Text("Эквалайзер").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
-                Spacer(minLength: 8)
-                HStack(spacing: 8) {
-                    Text("Режим").font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.5))
-                    presetMenu
-                }
-                .disabled(!setting.enabled)
-                .opacity(setting.enabled ? 1 : 0.5)
+                tabBar
+                Spacer(minLength: 4)
             }
-            HStack(spacing: 0) {
-                ForEach(0..<MixerEq.bandCount, id: \.self) { band in
-                    EqualizerSlider(title: MixerEq.bandTitles[band], value: setting.bands[band], onChange: { value in
-                        onChange(setting.editing(band: band, to: value))
-                    }, onCommit: onCommit)
-                    .frame(maxWidth: .infinity)
+
+            Group {
+                switch tab {
+                case .equalizer: equalizerBody
+                case .limiter: limiterBody
+                case .pitch: pitchBody
+                case .reverb: reverbBody
                 }
             }
-            // Выключенный эквалайзер виден, но не правится: значения ждут включения.
+            // Выключенные эффекты видны, но не правятся: значения ждут включения.
             .allowsHitTesting(setting.enabled)
             .opacity(setting.enabled ? 1 : 0.4)
             .animation(.easeOut(duration: 0.15), value: setting.enabled)
+
+            HStack(spacing: 8) {
+                panelAction("Сбросить", disabled: !setting.enabled || !hasAnyEffect) {
+                    onResetEffects()
+                }
+                Spacer(minLength: 8)
+                panelAction(matchesSaved ? "Сохранено" : "Сохранить", disabled: !setting.enabled) {
+                    onSavePreset()
+                }
+                presetMenu
+                    .disabled(!setting.enabled)
+                    .opacity(setting.enabled ? 1 : 0.5)
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.05)))
@@ -355,7 +601,11 @@ struct MixerView<Model: MixerModel>: View {
             onVolume: { model.setVolume($0, for: id) },
             onCommit: { model.commitVolumes() },
             onToggleMute: { model.setMuted(!model.isMuted(id), for: id) },
-            onEqualizer: { model.setEqualizer($0, for: id) }
+            onEqualizer: { model.setEqualizer($0, for: id) },
+            onEffects: { model.setEffects($0, for: id) },
+            onSavePreset: { model.savePreset(for: id) },
+            onApplySavedPreset: { model.applySavedPreset(for: id) },
+            onResetEffects: { model.resetEffects(for: id) }
         ).equatable()
     }
 

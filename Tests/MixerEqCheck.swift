@@ -723,6 +723,68 @@ func boost() {
         let out = run(burst, tap: TapState(gain: ProcessTap.maxGain), eq: flat)
         check(out.allSatisfy { $0.isFinite && abs($0) <= 1 }, "400 %, вход \(name): выход конечен и в пределах")
     }
+
+    // Плавный проход громкости через порог 100 % вверх и вниз: без скачка ограничителя.
+    let sweepTap = TapState(gain: 0.95)
+    var worstJump: Float = 0
+    var prev: Float?
+    let targets: [Float] = [0.95, 1.0, 1.02, 1.5, 2.5, 4.0, 2.0, 1.02, 1.0, 0.95]
+    for (idx, t) in targets.enumerated() {
+        sweepTap.state[0] = t
+        let out = run(sine(100, rate: 48000, frames: 2048, amplitude: 0.95, start: idx * 2048), tap: sweepTap, eq: flat, block: 256)
+        check(out.allSatisfy { $0.isFinite && abs($0) <= 1.0001 }, "переход громкости к \(t): выход конечен и в пределах")
+        for i in stride(from: 0, to: out.count, by: 2) {
+            if let prev { worstJump = max(worstJump, abs(out[i] - prev)) }
+            prev = out[i]
+        }
+    }
+    check(worstJump < 0.05, "плавный проход через 100 % вверх и вниз: наибольший скачок \(worstJump)")
+}
+
+func effectsDSP() {
+    let rate = 48000.0
+    // Лимитер: порог −6 дБ (≈ 0,501) ограничивает синус 0,95.
+    let lim = EqEngine()
+    MixerEq.flat.withUnsafeBufferPointer {
+        lim.start(bands: $0, rate: rate, limiterEnabled: true, limiterThreshold: -6, limiterRelease: 80)
+    }
+    let limOut = run(sine(440, rate: rate, frames: 24000, amplitude: 0.95), tap: TapState(), eq: lim)
+    let limPeak = limOut[24000...].map { abs($0) }.max() ?? 1
+    check(limOut.allSatisfy { $0.isFinite && abs($0) <= 1 } && limPeak < 0.56, "лимитер −6 дБ: пик ограничен до \(limPeak)")
+    lim.deallocate()
+
+    // Высота тона: +12 и −12 полутонов, выход конечен, ненулевой и в [−1; 1].
+    for semitones in [12.0, -12.0, 5.5] {
+        let p = EqEngine()
+        MixerEq.flat.withUnsafeBufferPointer { p.start(bands: $0, rate: rate, pitch: semitones) }
+        let out = run(sine(440, rate: rate, frames: 24000, amplitude: 0.6), tap: TapState(), eq: p)
+        let energy = rms(out[24000...])
+        check(out.allSatisfy { $0.isFinite && abs($0) <= 1 } && energy > 0.1, "высота \(semitones) пт: выход конечен, rms \(String(format: "%.3f", energy))")
+        p.deallocate()
+    }
+
+    // Реверберация: импульс даёт ненулевой затухающий хвост, в тишине без денормалов.
+    let rev = EqEngine()
+    MixerEq.flat.withUnsafeBufferPointer { rev.start(bands: $0, rate: rate, reverbMix: 60, reverbRoom: 70) }
+    var impulse = [Float](repeating: 0, count: 48000 * 2)
+    impulse[0] = 0.8; impulse[1] = 0.8
+    let revOut = run(impulse, tap: TapState(), eq: rev)
+    let tailEnergy = rms(revOut[6000..<24000])
+    check(revOut.allSatisfy { $0.isFinite && abs($0) <= 1 } && tailEnergy > 0.001, "реверберация: хвост импульса звучит, rms \(String(format: "%.4f", tailEnergy))")
+    rev.deallocate()
+
+    // Настройки эффектов и сохранённый пресет на диске.
+    let suite = "local.utilitumus.test.mixer-eq"
+    if let defaults = UserDefaults(suiteName: suite) {
+        defaults.removePersistentDomain(forName: suite)
+        let fx = MixerEffects(limiterEnabled: true, limiterThreshold: -4.5, limiterRelease: 120, pitch: -2.5, reverbMix: 35, reverbRoom: 65)
+        let full = MixerEqSetting(enabled: true, preset: "voice", bands: preset("voice"), effects: fx).savingPreset()
+        MixerEqSettings.write(["com.fx": full], to: defaults)
+        defaults.synchronize()
+        let readBack = MixerEqSettings.read(from: UserDefaults(suiteName: suite)!)["com.fx"]
+        check(readBack == full, "эффекты и сохранённый пресет переживают запись на диск")
+        defaults.removePersistentDomain(forName: suite)
+    }
 }
 
 @main
@@ -734,6 +796,7 @@ enum Main {
         response()
         bypass()
         boost()
+        effectsDSP()
         extremes()
         poison()
         jumps()

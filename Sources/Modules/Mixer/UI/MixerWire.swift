@@ -28,6 +28,10 @@ enum MixerAction: Codable, Equatable, Sendable {
     case reset(id: String)
     case commitVolumes
     case setEqualizer(id: String, enabled: Bool, preset: String, bands: [Double])
+    case setEffects(id: String, limiterEnabled: Bool, limiterThreshold: Double, limiterRelease: Double, pitch: Double, reverbMix: Double, reverbRoom: Double)
+    case savePreset(id: String)
+    case applySavedPreset(id: String)
+    case resetEffects(id: String)
 
     init(from decoder: Decoder) throws {
         let wire = try LinkActionFields(from: decoder)
@@ -47,6 +51,20 @@ enum MixerAction: Codable, Equatable, Sendable {
         case "setEqualizer":
             try wire.fields("id", "enabled", "preset", "bands")
             self = .setEqualizer(id: try wire.field("id"), enabled: try wire.field("enabled"), preset: try wire.field("preset"), bands: try wire.field("bands"))
+        case "setEffects":
+            try wire.fields("id", "limiterEnabled", "limiterThreshold", "limiterRelease", "pitch", "reverbMix", "reverbRoom")
+            self = .setEffects(id: try wire.field("id"), limiterEnabled: try wire.field("limiterEnabled"),
+                               limiterThreshold: try wire.field("limiterThreshold"), limiterRelease: try wire.field("limiterRelease"),
+                               pitch: try wire.field("pitch"), reverbMix: try wire.field("reverbMix"), reverbRoom: try wire.field("reverbRoom"))
+        case "savePreset":
+            try wire.fields("id")
+            self = .savePreset(id: try wire.field("id"))
+        case "applySavedPreset":
+            try wire.fields("id")
+            self = .applySavedPreset(id: try wire.field("id"))
+        case "resetEffects":
+            try wire.fields("id")
+            self = .resetEffects(id: try wire.field("id"))
         default:
             throw wire.refuse()
         }
