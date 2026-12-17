@@ -34,7 +34,9 @@ check 2 1 . .
 check 3 0 . .
 check 1 0 . '.run_attempt=2'
 check 1 0 . '.conclusion="cancelled"'
-check 1 0 . '.event="pull_request"'
+check 1 1 . '.event="pull_request"'
+check 1 1 . '.event="workflow_dispatch"'
+check 1 0 . '.event="schedule"'
 check 1 0 '.jobs[0].conclusion="failure"' .
 check 1 0 '.jobs[0].steps=[{"name":"Сборка"}]' .
 check 1 0 '.jobs[0].runner_name="Mac"' .
