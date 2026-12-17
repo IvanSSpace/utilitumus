@@ -136,6 +136,7 @@ struct DSSidebar: View {
     let current: Module?
     @Binding var showDashboard: Bool
     @Binding var showStore: Bool
+    @Binding var showSettings: Bool
     @Binding var showAbout: Bool
     @Binding var peeked: Module?
     @Binding var selection: Module
@@ -146,12 +147,12 @@ struct DSSidebar: View {
     /// Модуль, чья страница открыта прямо сейчас. Его могли выключить тумблером на этой странице:
     /// строка остаётся до ухода со страницы.
     private var openModule: Module? {
-        showDashboard || showAbout || showStore || peeked != nil ? nil : current
+        showDashboard || showAbout || showStore || showSettings || peeked != nil ? nil : current
     }
 
     /// Выбранная строка: открытая страница модуля (в том числе разовый показ скрытого).
     private var selected: Module? {
-        showDashboard || showAbout || showStore ? nil : (peeked ?? current)
+        showDashboard || showAbout || showStore || showSettings ? nil : (peeked ?? current)
     }
 
     var body: some View {
@@ -162,10 +163,11 @@ struct DSSidebar: View {
             // Строка «Дашборд» пока скрыта: страница и код на месте, включается `DS.dashboardInSidebar`.
             if DS.dashboardInSidebar {
                 DSDashboardRow(icon: "square.grid.2x2", title: "Дашборд", help: "Дашборд (⌘0)",
-                               selected: showDashboard && !showAbout && !showStore) {
+                               selected: showDashboard && !showAbout && !showStore && !showSettings) {
                     peeked = nil
                     showAbout = false
                     showStore = false
+                    showSettings = false
                     showDashboard = true
                 }
                 .padding(.horizontal, 10).padding(.bottom, 8)
@@ -177,7 +179,7 @@ struct DSSidebar: View {
                     .padding(.horizontal, 12).padding(.bottom, 8)
             }
             SidebarContent(layout: layout, actions: actions, openModule: openModule)
-            DSSidebarFooter(showAbout: $showAbout, showStore: $showStore, peeked: $peeked)
+            DSSidebarFooter(showAbout: $showAbout, showStore: $showStore, showSettings: $showSettings, peeked: $peeked)
         }
         // Рамку фокуса клавиатуры в панели не рисуем: после клика кнопка получала фокус, и вокруг неё
         // появлялась синяя рамка. Строки и ссылки подвала кликаются мышью, Tab по ним не нужен.
@@ -199,6 +201,7 @@ struct DSSidebar: View {
                 }
                 showAbout = false
                 showStore = false
+                showSettings = false
                 showDashboard = false
             },
             showInfo: { modules.infoModule = $0 },
@@ -318,11 +321,11 @@ private struct TrafficLightProbe: NSViewRepresentable {
 /// Внизу панели: обновление, «Стор», «Настройки», «О проекте», версия.
 struct DSSidebarFooter: View {
     @ObservedObject var updater = Updater.shared
-    @ObservedObject private var modules = ModuleManager.shared
     @ObservedObject private var updates = UpdateAll.shared
     @ObservedObject private var reports = ReportService.shared
     @Binding var showAbout: Bool
     @Binding var showStore: Bool
+    @Binding var showSettings: Bool
     @Binding var peeked: Module?
 
     var body: some View {
@@ -362,16 +365,27 @@ struct DSSidebarFooter: View {
             FooterLink(icon: "bag", title: "Стор", selected: showStore) {
                 peeked = nil
                 showAbout = false
+                showSettings = false
                 showStore = true
             }
             // Оформление, Dock и режим страниц; без этой строки туда попадали только через Cmd+, или контекстное меню.
-            FooterLink(icon: "gearshape", title: "Настройки") { modules.settingsShown = true }
+            FooterLink(icon: "gearshape", title: "Настройки", selected: showSettings) {
+                peeked = nil
+                showAbout = false
+                showStore = false
+                showSettings = true
+            }
             FooterLink(icon: "exclamationmark.bubble",
                        title: reports.totalHistoryCount > 0 ? "Репорты (\(reports.totalHistoryCount))" : "Репорты",
                        selected: reports.isHistoryPresented) {
                 reports.openHistory()
             }
-            FooterLink(icon: "info.circle", title: "О проекте", selected: showAbout) { showStore = false; showAbout = true }
+            FooterLink(icon: "info.circle", title: "О проекте", selected: showAbout) {
+                peeked = nil
+                showStore = false
+                showSettings = false
+                showAbout = true
+            }
             HStack {
                 // Клик по версии — «Обновление стороннего программного обеспечения»: что нового.
                 Button("Версия \(updater.currentVersion)") { WhatsNew.shared.isShown = true }

@@ -110,6 +110,7 @@ enum ReportRegistry {
     enum PageScreen: Equatable {
         case home
         case store
+        case settings
         case about
         case reports
         case module(Module)
@@ -148,6 +149,9 @@ enum ReportRegistry {
                                       launcherVersion: launcherVersion, utilityVersion: nil)
         case .store:
             return ReportRouteContext(targetId: "app.store", route: "store", surface: .launcher,
+                                      launcherVersion: launcherVersion, utilityVersion: nil)
+        case .settings:
+            return ReportRouteContext(targetId: "app.settings", route: "settings", surface: .launcher,
                                       launcherVersion: launcherVersion, utilityVersion: nil)
         case .about:
             return ReportRouteContext(targetId: "app.about", route: "about", surface: .launcher,

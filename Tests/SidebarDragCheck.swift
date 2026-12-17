@@ -22,13 +22,14 @@ struct Harness: View {
     @ObservedObject var nav: Nav
     @State private var dashboard = false
     @State private var store = false
+    @State private var settings = false
     @State private var about = false
     @State private var peeked: Module?
 
     var body: some View {
         HStack(spacing: 0) {
-            DSSidebar(current: nav.selection, showDashboard: $dashboard, showStore: $store, showAbout: $about,
-                      peeked: $peeked, selection: $nav.selection)
+            DSSidebar(current: nav.selection, showDashboard: $dashboard, showStore: $store, showSettings: $settings,
+                      showAbout: $about, peeked: $peeked, selection: $nav.selection)
                 .frame(width: DS.sidebarWidth)
             RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous).fill(Color.black.opacity(0.3))
                 .padding(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 10))

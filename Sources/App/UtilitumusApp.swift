@@ -71,18 +71,20 @@ struct MainView: View {
         // Выбранный модуль могли скрыть или выключить: показываем первый из показанных.
         let current = modules.resolve(selection)
         let displayed = peeked ?? current
-        // Для фона и акцента на «О проекте» и пустой панели берём последний выбранный модуль.
+        // Для фона и акцента на «О проекте», «Настройках» и пустой панели берём последний выбранный модуль.
         let tintModule = displayed ?? selection
-        let onStore = showStore && !showAbout
+        let showSettings = modules.settingsShown
+        let onStore = showStore && !showAbout && !showSettings
         let pageTint = onStore ? theme.storeTint() : theme.accent(tintModule)
-        let onDashboard = showDashboard && !showAbout && !showStore
+        let onDashboard = showDashboard && !showAbout && !showStore && !showSettings
         let detail = displayed == nil ? nil : (built ?? displayed)
-        let pageKey: PageKey = showAbout ? .about : showStore ? .store : (showDashboard ? .dashboard : (displayed.map { .module($0) } ?? .empty))
+        let pageKey: PageKey = showAbout ? .about : showSettings ? .settings : showStore ? .store : (showDashboard ? .dashboard : (displayed.map { .module($0) } ?? .empty))
         return ZStack {
             DSBackground(module: tintModule, neutral: onDashboard || onStore)
             HStack(spacing: 0) {
                 if !sidebarHidden {
-                    DSSidebar(current: current, showDashboard: $showDashboard, showStore: $showStore, showAbout: $showAbout,
+                    DSSidebar(current: current, showDashboard: $showDashboard, showStore: $showStore,
+                              showSettings: $modules.settingsShown, showAbout: $showAbout,
                               peeked: $peeked, selection: $selection)
                         // Без собственной заливки и границы: панель лежит прямо на фоне окна,
                         // единственный поднятый элемент — карточка страницы.
@@ -104,8 +106,8 @@ struct MainView: View {
                     } else {
                         // Экономный режим: страница создаётся при открытии, без перехода. Свой `id`:
                         // состояние (лист «Об инструменте», прокрутка) не переезжает между модулями.
-                        page(economyKey(showAbout: showAbout, detail: detail))
-                            .id(economyKey(showAbout: showAbout, detail: detail))
+                        page(economyKey(showAbout: showAbout, showSettings: showSettings, detail: detail))
+                            .id(economyKey(showAbout: showAbout, showSettings: showSettings, detail: detail))
                     }
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -118,7 +120,7 @@ struct MainView: View {
             }
             // ⌘0 — на дашборд. Скрытая кнопка, чтобы сочетание работало и при скрытой панели.
             if DS.dashboardInSidebar {
-                Button("") { peeked = nil; showAbout = false; showStore = false; showDashboard = true }
+                Button("") { peeked = nil; showAbout = false; showStore = false; modules.settingsShown = false; showDashboard = true }
                     .keyboardShortcut("0", modifiers: .command)
                     .opacity(0).frame(width: 0, height: 0)
             }
@@ -140,10 +142,14 @@ struct MainView: View {
         .sheet(item: $modules.infoModule) { ModuleInfoSheet(module: $0).dsThemed() }
         .sheet(isPresented: $whatsNew.isShown) { WhatsNewSheet().dsThemed() }
         .sheet(isPresented: $updates.listShown, onDismiss: { updates.listClosed() }) { UpdateAllSheet().dsThemed() }
-        // Настройки модулей — лист поверх окна, а не отдельное окно: настроил, закрыл и сразу в приложении.
-        .sheet(isPresented: $modules.settingsShown) { SettingsView().dsThemed() }
         .onAppear {
             whatsNew.showIfUpdated()
+            if modules.settingsShown {
+                peeked = nil
+                showAbout = false
+                showStore = false
+                showDashboard = false
+            }
             openStartPage()
             // Просьба открыть модуль пришла, пока окна не было.
             DispatchQueue.main.async { HubNavigation.consume() }
@@ -169,9 +175,25 @@ struct MainView: View {
             DispatchQueue.main.async { built = displayed }
         }
         // Скрытый модуль из списка «Скрытые» открывают поверх дашборда.
-        .onChange(of: peeked) { if peeked != nil { showDashboard = false; showStore = false } }
-        .onChange(of: showAbout) { if showAbout { showStore = false } }
-        .onChange(of: showStore) { if showStore { SatelliteRegistry.shared.refresh() } }
+        .onChange(of: peeked) {
+            if peeked != nil { showDashboard = false; showStore = false; showAbout = false; modules.settingsShown = false }
+        }
+        .onChange(of: showAbout) { if showAbout { showStore = false; modules.settingsShown = false } }
+        .onChange(of: modules.settingsShown) {
+            if modules.settingsShown {
+                peeked = nil
+                showAbout = false
+                showStore = false
+                showDashboard = false
+            }
+        }
+        .onChange(of: showStore) {
+            if showStore {
+                showAbout = false
+                modules.settingsShown = false
+                SatelliteRegistry.shared.refresh()
+            }
+        }
         // Стор просит открыть модуль («Открыть» и «Настроить»): скрытый открывается разовым показом.
         .onReceive(NotificationCenter.default.publisher(for: .storeOpenModule)) { note in
             guard let module = note.object as? Module, ModuleScope.shows(module) else { return }
@@ -183,13 +205,14 @@ struct MainView: View {
             }
             showAbout = false
             showStore = false
+            modules.settingsShown = false
             showDashboard = false
         }
         // Модуль удалили (из Стора или из панели): если он открыт, уходим на другой.
         .onReceive(NotificationCenter.default.publisher(for: .moduleRemoved)) { note in
             guard let module = note.object as? Module else { return }
             if peeked == module { peeked = nil }
-            guard selection == module, !showStore, !showDashboard, !showAbout else { return }
+            guard selection == module, !showStore, !showDashboard, !showAbout, !modules.settingsShown else { return }
             if let first = modules.firstInPanel { selection = first } else { showStore = true }
         }
         .modifier(StoreRemovalAlert())
@@ -199,7 +222,7 @@ struct MainView: View {
         .onChange(of: modules.hidden) {
             if let resolved = modules.resolve(selection), resolved != selection { selection = resolved }
             // Скрыли последний установленный модуль: открывать больше нечего, идём в Стор.
-            if modules.resolve(selection) == nil, !showAbout { showStore = true }
+            if modules.resolve(selection) == nil, !showAbout, !modules.settingsShown { showStore = true }
             // Разовый показ имеет смысл только пока модуль скрыт: вернули в панель — сбрасываем.
             if let peeked, !modules.isHidden(peeked) { self.peeked = nil }
         }
@@ -216,6 +239,7 @@ struct MainView: View {
         peeked = nil
         showAbout = false
         showDashboard = false
+        modules.settingsShown = false
         showStore = true
         withAnimation(.easeInOut(duration: 0.35)) { showWelcome = false }
     }
@@ -223,7 +247,7 @@ struct MainView: View {
     /// Стартовая страница: последний выбранный модуль, если он установлен; иначе первый установленный;
     /// если установленных нет — Стор. Дашборд и открытие Стора флагом запуска не трогаем.
     private func openStartPage() {
-        guard !showStore, !showDashboard, !modules.isInPanel(selection) else { return }
+        guard !showStore, !showDashboard, !modules.settingsShown, !modules.isInPanel(selection) else { return }
         if let first = modules.firstInPanel {
             selection = first
         } else {
@@ -231,8 +255,8 @@ struct MainView: View {
         }
     }
 
-    private func economyKey(showAbout: Bool, detail: Module?) -> PageKey {
-        showAbout ? .about : showStore ? .store : (showDashboard ? .dashboard : (detail.map { .module($0) } ?? .empty))
+    private func economyKey(showAbout: Bool, showSettings: Bool, detail: Module?) -> PageKey {
+        showAbout ? .about : showSettings ? .settings : showStore ? .store : (showDashboard ? .dashboard : (detail.map { .module($0) } ?? .empty))
     }
 
     private func withReports<Content: View>(_ content: Content) -> some View {
@@ -278,9 +302,7 @@ struct MainView: View {
         let displayed = peeked ?? current
 
         let modal: ReportRegistry.ModalScreen?
-        if modules.settingsShown {
-            modal = .settings
-        } else if updates.listShown {
+        if updates.listShown {
             modal = .updates
         } else if whatsNew.isShown {
             modal = .whatsNew
@@ -295,6 +317,8 @@ struct MainView: View {
         let page: ReportRegistry.PageScreen
         if showAbout {
             page = .about
+        } else if modules.settingsShown {
+            page = .settings
         } else if showStore {
             page = .store
         } else if showDashboard {
@@ -355,6 +379,8 @@ struct MainView: View {
             .equatable()
         case .module(let module):
             ModuleDetail(module: module)
+        case .settings:
+            SettingsView()
         case .store:
             StoreView()
         case .empty:
@@ -492,7 +518,7 @@ private struct SidebarCommand: View {
     }
 }
 
-/// Cmd+, — лист настроек в главном окне; если окно закрыто, сначала открываем его.
+/// Cmd+, — страница настроек в главном окне; если окно закрыто, сначала открываем его.
 struct SettingsCommand: View {
     @Environment(\.openWindow) private var openWindow
 

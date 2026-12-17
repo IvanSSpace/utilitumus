@@ -108,14 +108,15 @@ let awakeOff = LinkWire.encoded(AwakeState(isActive: false, endDate: nil, keepDi
 struct StoreWithSidebar: View {
     @State private var dashboard = false
     @State private var store = true
+    @State private var settings = false
     @State private var about = false
     @State private var peeked: Module?
     @State private var selection = Module.mixer
 
     var body: some View {
         HStack(spacing: 0) {
-            DSSidebar(current: nil, showDashboard: $dashboard, showStore: $store, showAbout: $about,
-                      peeked: $peeked, selection: $selection)
+            DSSidebar(current: nil, showDashboard: $dashboard, showStore: $store, showSettings: $settings,
+                      showAbout: $about, peeked: $peeked, selection: $selection)
                 .frame(width: DS.sidebarWidth)
             StoreView()
         }

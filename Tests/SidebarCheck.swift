@@ -19,14 +19,15 @@ func check(_ ok: Bool, _ name: String) {
 struct Harness: View {
     @State private var dashboard = false
     @State private var store = false
+    @State private var settings = false
     @State private var about = false
     @State private var peeked: Module?
     @State private var selection = Module.fans
 
     var body: some View {
         HStack(spacing: 0) {
-            DSSidebar(current: selection, showDashboard: $dashboard, showStore: $store, showAbout: $about,
-                      peeked: $peeked, selection: $selection)
+            DSSidebar(current: selection, showDashboard: $dashboard, showStore: $store, showSettings: $settings,
+                      showAbout: $about, peeked: $peeked, selection: $selection)
                 .frame(width: DS.sidebarWidth)
             RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous).fill(Color.black.opacity(0.3))
                 .padding(EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 10))

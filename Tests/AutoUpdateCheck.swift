@@ -309,7 +309,7 @@ let awakeOff = LinkWire.encoded(AwakeState(isActive: false, endDate: nil, keepDi
     await waitUntil("конца прохода по кнопке") { !updates.running }
     check(installedVersion("Fans") == "2.0.0" && installedVersion("Clipboard") == "2.0.0" && installedVersion("Bots") == "2.0.0", "по кнопке вентиляторы, буфер и отмеченный ставятся")
     await shoot("list", width: 520, height: 560, ZStack { DSBackground(module: .mixer, neutral: true); UpdateAllSheet() })
-    await shoot("settings", width: 640, height: 500, SettingsView())
+    await shoot("settings", width: 640, height: 500, ZStack { DSBackground(module: .mixer, neutral: false); SettingsView() })
 
     // Кривая отметка каталога: значит «по кнопке».
     await fresh([entry("sound", manual: "да")])

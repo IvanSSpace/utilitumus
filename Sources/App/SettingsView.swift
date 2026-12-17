@@ -1,39 +1,16 @@
 import SwiftUI
 
-/// Настройки приложения (Cmd+, и «Настройки» в боковой панели): лист поверх главного окна.
+/// Страница «Настройки» главного окна (боковая панель, Cmd+,, «О проекте»).
 /// Установка и удаление модулей — в Сторе, порядок — перетаскиванием в боковой панели.
 struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.dsTheme) private var theme
-    @AppStorage("SelectedModule") private var selection: Module = .sound
-
     var body: some View {
-        ZStack {
-            DSBackground(module: selection)
-            VStack(alignment: .leading, spacing: DS.blockSpacing) {
-                HStack(spacing: 14) {
-                    Text("Настройки").font(DS.pageTitle)
-                    Spacer(minLength: 12)
-                    DSButton("Готово", style: .primary) { dismiss() }
-                        .keyboardShortcut(.defaultAction)
-                }
-                // Шапка с «Готово» стоит на месте, остальное прокручивается внутри листа,
-                // если окно меньше содержимого.
-                DSScroll(inset: DS.groupRadius) {
-                    VStack(alignment: .leading, spacing: DS.blockSpacing) {
-                        ThemeSection()
-                        DockSection()
-                        AutoUpdateSection()
-                        PageModeSection()
-                    }
-                }
-            }
-            .padding(DS.pagePadding)
+        DSPlainPage(icon: "gearshape", title: "Настройки",
+                    subtitle: "Оформление, Dock, обновления и режим страниц") {
+            ThemeSection()
+            DockSection()
+            AutoUpdateSection()
+            PageModeSection()
         }
-        .environment(\.dsTint, theme.accent(selection))
-        // Ширина: шесть образцов темы по 92 pt и поля листа. Высота меньше минимальной высоты окна (540),
-        // поэтому лист всегда помещается, а при нехватке места прокручивается область внутри.
-        .frame(width: 640, height: 500)
     }
 }
 

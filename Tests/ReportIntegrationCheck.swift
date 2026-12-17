@@ -159,6 +159,24 @@ private func runAllChecks() throws {
         check(modalCtx.targetId == "app.settings" && modalCtx.route == "settings" && modalCtx.utilityVersion == nil,
               "Модальный экран Настройки имеет приоритет над страницей Микшера")
 
+        let settingsPageCtx = ReportRegistry.resolveLauncherContext(
+            modal: nil,
+            page: .settings,
+            launcherVersion: "0.9.6",
+            installedUtilityVersion: { _ in "1.2.3" }
+        )
+        check(settingsPageCtx.targetId == "app.settings" && settingsPageCtx.route == "settings" && settingsPageCtx.utilityVersion == nil,
+              "Страница Настройки в центре привязывается к app.settings")
+
+        let modalOverSettingsCtx = ReportRegistry.resolveLauncherContext(
+            modal: .updates,
+            page: .settings,
+            launcherVersion: "0.9.6",
+            installedUtilityVersion: { _ in "1.2.3" }
+        )
+        check(modalOverSettingsCtx.targetId == "app.updates" && modalOverSettingsCtx.route == "updates" && modalOverSettingsCtx.utilityVersion == nil,
+              "Модальный экран Обновления перекрывает страницу Настройки")
+
         let mixerCtx = ReportRegistry.resolveLauncherContext(
             modal: nil,
             page: .module(.mixer),

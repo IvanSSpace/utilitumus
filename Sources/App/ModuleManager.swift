@@ -23,7 +23,7 @@ final class ModuleManager: ObservableObject {
     @Published private(set) var external: Set<Module>
     /// Открытая страница «Об инструменте» (кнопка (i) или «Подробнее»).
     @Published var infoModule: Module?
-    /// Открыт лист «Модули» (настройки) поверх главного окна.
+    /// Открыта страница «Настройки» в главном окне.
     @Published var settingsShown = false
 
     /// Включённый модуль без утилиты убрали (Стор, меню, страница). Ставит `SatelliteRegistry`: все такие пути идут через `setOn`.
