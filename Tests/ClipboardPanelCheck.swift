@@ -600,9 +600,21 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
         let hovered = snapshot(host, out: out)
         check(target.prepareForDragOperation(drag) && target.performDragOperation(drag), "\(suffix): бросок выполнен")
         target.concludeDragOperation(drag)
-        await pause(0.09)
-        let flash = snapshot(host, "\(suffix)-drop-flash", out: out)
-        check(changed(hovered, flash, in: rect) > 200, "\(suffix): при посадке категория вспыхнула сильнее наведения (\(changed(hovered, flash, in: rect)) точек)")
+        // Вспышка держится 0,1 с и затухает за 0,12 с: один снимок через 0,09 с под нагрузкой может проскочить пик
+        // или совпасть по яркости с наведением на спаде. Ловим пик короткими шагами, отличая его и от покоя.
+        var flash = snapshot(host, out: out)
+        var peak = 0
+        let flashDeadline = ProcessInfo.processInfo.systemUptime + 0.25
+        while peak <= 200 && ProcessInfo.processInfo.systemUptime < flashDeadline {
+            await pause(0.015)
+            let sample = snapshot(host, out: out)
+            if changed(rest, sample, in: rect) > 200 {
+                let diff = changed(hovered, sample, in: rect)
+                if diff > peak { peak = diff; flash = sample }
+            }
+        }
+        try? flash.bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(out)/\(suffix)-drop-flash.png"))
+        check(peak > 200, "\(suffix): при посадке категория вспыхнула сильнее наведения (\(peak) точек)")
         await pause(1)
         let landed = snapshot(host, "\(suffix)-drop-landed", out: out)
         check(changed(rest, landed, in: rect) == 0, "\(suffix): вспышка погасла")
@@ -3102,23 +3114,33 @@ func titlePoint(card: Int) -> NSPoint {
     defer { controller.detachStore() }
     let stand = LeaveStand(wired: true)
     stand.host.prewarm(controller: controller)
-    guard let panel = stand.panel else { return check(false, "прогрев создал окно стенда") }
-    check(panel.sharingType == .none && !panel.isVisible, "прогретое окно (скрытое) не видно на снимках")
+    guard let warmed = stand.panel else { return check(false, "прогрев создал окно стенда") }
+    check(warmed.sharingType == .none && !warmed.isVisible, "прогретое окно (скрытое) не видно на снимках")
     controller.setHidesPanelFromCapture(false)
-    check(panel.sharingType == .readOnly && !panel.isVisible && stand.host.presentation == 0 && controller.hidesPanelFromCapture == false,
-          "выключили: прогретое скрытое окно сразу видно на снимках, без показа")
+    let hiddenOldClean = stand.panel === warmed || (!warmed.isVisible && warmed.contentView == nil)
+    check(stand.panel?.sharingType == .readOnly && stand.panel?.isVisible == false && stand.host.presentation == 0
+          && controller.hidesPanelFromCapture == false && Kit.defaults.object(forKey: key) as? Bool == false && hiddenOldClean,
+          "выключили: прогретое скрытое окно сразу видно на снимках, настройка сохранена в defaults")
     check(ClipboardPanelHost.makePanel(ClipboardPanelModel()).sharingType == .readOnly, "новое окно панели создаётся видимым на снимках")
     stand.host.show(controller: controller)
     await pause(0.3)
-    check(panel.sharingType == .readOnly && stand.host.isVisible, "открытая панель видна на снимках")
+    check(stand.panel?.sharingType == .readOnly && stand.host.isVisible, "открытая панель видна на снимках")
     controller.setHidesPanelFromCapture(true)
-    check(panel.sharingType == .none, "включили обратно на открытой панели: снова не видна")
+    check(stand.panel?.sharingType == NSWindow.SharingType.none, "включили обратно на открытой панели: снова не видна")
+    let hiddenOpen = stand.panel
+    controller.setHidesPanelFromCapture(false)
+    let openOldClean = hiddenOpen == nil || stand.panel === hiddenOpen || (hiddenOpen?.isVisible == false && hiddenOpen?.contentView == nil)
+    check(stand.panel?.sharingType == .readOnly && stand.host.isVisible && stand.panel?.frame == stand.frame
+          && stand.panel?.alphaValue == 1 && stand.host.monitorsInstalled && openOldClean,
+          "выключили на открытой панели: снова видна на снимках, состояние сохранено")
+    controller.setHidesPanelFromCapture(true)
+    check(stand.panel?.sharingType == NSWindow.SharingType.none, "включили обратно после пересоздания: снова не видна")
     // Окно разошлось с настройкой мимо подписки: показ читает её заново.
     stand.host.hide()
     _ = await waitUntil(2) { stand.settledGone }
-    panel.sharingType = .readOnly
+    stand.panel?.sharingType = .readOnly
     stand.host.show(controller: controller)
-    check(panel.sharingType == .none, "показ читает настройку сам")
+    check(stand.panel?.sharingType == NSWindow.SharingType.none, "показ читает настройку сам")
     stand.host.hide()
     _ = await waitUntil(2) { stand.settledGone }
     stand.close()

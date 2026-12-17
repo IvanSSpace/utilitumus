@@ -606,6 +606,24 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     let rowShot = await Stand.render(ClipboardView(model: withoutRow), "capture-no-row", out: out)
     check(differingPixels(rowShot, tabShot) > 500, "строка настройки на экране есть: без неё \(differingPixels(rowShot, tabShot)) пикселей разницы")
 
+    // Подтверждение перед отключением скрытия: отмена оставляет скрытие, «Показывать» применяет, обратное включение идёт сразу.
+    var prompt = ClipboardCapturePrompt()
+    var promptApplied: [Bool] = []
+    prompt.request(false, current: true) { promptApplied.append($0) }
+    check(prompt.isPresented && promptApplied.isEmpty, "выключение скрытия открывает подтверждение и не меняет настройку сразу")
+    prompt.cancel()
+    check(!prompt.isPresented && promptApplied.isEmpty, "отмена закрывает подтверждение и оставляет панель скрытой")
+    prompt.request(false, current: true) { promptApplied.append($0) }
+    prompt.confirmShow { promptApplied.append($0) }
+    check(!prompt.isPresented && promptApplied == [false], "подтверждение «Показывать» отключает скрытие")
+    prompt.request(true, current: false) { promptApplied.append($0) }
+    check(!prompt.isPresented && promptApplied == [false, true], "повторное включение скрытия применяется сразу без подтверждения")
+    prompt.request(true, current: true) { promptApplied.append($0) }
+    check(!prompt.isPresented && promptApplied == [false, true], "повтор текущего значения ничего не меняет и диалог не открывает")
+    prompt.request(false, current: true) { promptApplied.append($0) }
+    prompt.sync(hides: nil)
+    check(!prompt.isPresented, "сброс настройки (старая утилита) закрывает ожидающее подтверждение")
+
     // Переключатель во вкладке: команда доходит до утилиты, она применяет, центр видит новое значение.
     utility.calls = []
     tab.setHidesPanelFromCapture(false)

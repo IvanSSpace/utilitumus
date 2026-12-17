@@ -7,6 +7,7 @@ struct ClipboardView<Model: ClipboardModel>: View {
     @StateObject private var recorder = HotKeyRecorder()
     @State private var newName = ""
     @State private var confirmClear = false
+    @State private var capturePrompt = ClipboardCapturePrompt()
     @State private var spaceToDelete: ClipSpace?
     /// Какую строку несут и на сколько точек. Порядок до отпускания не меняется, соседи только сдвинуты.
     @State private var spaceDrag: (id: UUID, y: CGFloat)?
@@ -53,6 +54,15 @@ struct ClipboardView<Model: ClipboardModel>: View {
         } message: {
             Text("«\(spaceToDelete?.name ?? "")» исчезнет, а его записи вернутся в историю.")
         }
+        .alert("Показывать панель на снимках и записи экрана?", isPresented: $capturePrompt.isPresented) {
+            Button("Показывать") { capturePrompt.confirmShow { model.setHidesPanelFromCapture($0) } }
+            Button("Отмена", role: .cancel) { capturePrompt.cancel() }
+        } message: {
+            Text("Панель «Буфера» и содержимое истории могут попасть на снимки, в запись и демонстрацию экрана.")
+        }
+        .onChange(of: model.hidesPanelFromCapture) {
+            capturePrompt.sync(hides: model.hidesPanelFromCapture)
+        }
     }
 
     private func caption(_ text: String) -> some View {
@@ -92,7 +102,9 @@ struct ClipboardView<Model: ClipboardModel>: View {
                     DSRow(icon: "eye.slash", title: "Скрывать панель на снимках и записи экрана",
                           subtitle: "Чтобы история не попала в скриншот или демонстрацию экрана") {
                         DSToggle("Скрывать панель на снимках и записи экрана",
-                                 isOn: Binding(get: { hides }, set: { model.setHidesPanelFromCapture($0) }))
+                                 isOn: Binding(get: { hides }, set: { newValue in
+                                     capturePrompt.request(newValue, current: hides) { model.setHidesPanelFromCapture($0) }
+                                 }))
                     }
                 }
                 DSRow(icon: "trash", title: "Очистить историю",
@@ -260,6 +272,35 @@ struct ClipboardView<Model: ClipboardModel>: View {
             }
         }
         .padding(.horizontal, 6)
+    }
+}
+
+/// Состояние подтверждения перед отключением скрытия панели на снимках и записи экрана.
+struct ClipboardCapturePrompt: Equatable {
+    var isPresented = false
+
+    /// Выключение скрытия идёт через подтверждение, включение — сразу без диалога.
+    mutating func request(_ hides: Bool, current: Bool, apply: (Bool) -> Void) {
+        guard hides != current else { return }
+        if hides {
+            isPresented = false
+            apply(true)
+        } else {
+            isPresented = true
+        }
+    }
+
+    mutating func confirmShow(apply: (Bool) -> Void) {
+        isPresented = false
+        apply(false)
+    }
+
+    mutating func cancel() {
+        isPresented = false
+    }
+
+    mutating func sync(hides: Bool?) {
+        if hides != true { isPresented = false }
     }
 }
 

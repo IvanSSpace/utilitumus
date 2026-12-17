@@ -1404,9 +1404,41 @@ final class ClipboardPanelHost {
     }
 
     /// Значение настройки на окно панели, какое оно сейчас есть (и окно стенда из `panelMaker`).
+    /// macOS не всегда разрешает вернуть `sharingType` из `.none` обратно в `.readOnly` на уже созданном окне:
+    /// тогда пересоздаём окно панели с той же моделью, чтобы переключение сработало сразу, без перезапуска.
     func applyCaptureSharing() {
         let sharing = Self.captureSharing
-        if let panel, panel.sharingType != sharing { panel.sharingType = sharing }
+        guard let panel, panel.sharingType != sharing else { return }
+        panel.sharingType = sharing
+        guard panel.sharingType != sharing else { return }
+        guard !isLeaving else { return }
+        replacePanel(for: sharing)
+    }
+
+    private func replacePanel(for sharing: NSWindow.SharingType) {
+        guard let old = panel else { return }
+        guard let model else {
+            old.orderOut(nil)
+            old.contentView = nil
+            panel = nil
+            return
+        }
+        let wasVisible = old.isVisible
+        let wasKey = old.isKeyWindow
+        let targetFrame = wasVisible && shownFrame != .zero ? shownFrame : old.frame
+        let fresh = panelMaker(model)
+        fresh.sharingType = sharing
+        fresh.ignoresMouseEvents = wasVisible ? false : true
+        fresh.alphaValue = wasVisible ? 1 : 0
+        fresh.setFrame(targetFrame, display: false)
+        self.panel = fresh
+        if wasVisible {
+            model.pointer = { [weak fresh] in fresh.map { Self.pointInPanel(NSEvent.mouseLocation, frame: $0.frame) } }
+            fresh.contentView?.layoutSubtreeIfNeeded()
+            if wasKey { fresh.makeKeyAndOrderFront(nil) } else { fresh.orderFront(nil) }
+        }
+        old.orderOut(nil)
+        old.contentView = nil
     }
 
     /// 0 — без анимации, как и при «Уменьшении движения», которое важнее настройки.
@@ -1495,9 +1527,18 @@ final class ClipboardPanelHost {
         model.reset()
         model.refreshTheme()
 
+        // Настройку могли поменять, пока окна не было на экране: читается при каждом показе.
+        if let existing = self.panel, existing.sharingType != Self.captureSharing {
+            existing.sharingType = Self.captureSharing
+            if existing.sharingType != Self.captureSharing {
+                if isLeaving { isLeaving = false }
+                existing.orderOut(nil)
+                existing.contentView = nil
+                self.panel = nil
+            }
+        }
         let panel = self.panel ?? panelMaker(model)
         self.panel = panel
-        // Настройку могли поменять, пока окна не было на экране: читается при каждом показе.
         applyCaptureSharing()
         model.pointer = { [weak panel] in panel.map { Self.pointInPanel(NSEvent.mouseLocation, frame: $0.frame) } }
         let frame = standFrame ?? Self.frameOnCursorScreen()
@@ -1531,7 +1572,7 @@ final class ClipboardPanelHost {
             let presentation = self.presentation
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.presentation == presentation, !self.isLeaving else { return }
+                    guard let self, let panel = self.panel, self.presentation == presentation, !self.isLeaving else { return }
                     NSAnimationContext.runAnimationGroup { context in
                         context.duration = duration
                         context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -1604,6 +1645,7 @@ final class ClipboardPanelHost {
         let callbacks = leftCallbacks
         leftCallbacks = []
         callbacks.forEach { $0() }
+        applyCaptureSharing()
     }
 
     /// Хранилище отпустили: у скрытой панели (после показа или прогрева) не должно остаться копии записей.
