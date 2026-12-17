@@ -71,13 +71,13 @@
     },
     {
       "id": "mixer",
-      "version": "1.4.1",
+      "version": "1.4.2",
       "minHub": "0.6.0",
-      "url": "https://github.com/IvanSSpace/utilitumus/releases/download/mixer-v1.4.1/Mixer.zip",
-      "sha256": "d36610687fa91657999d226250906c0f8b784c2b4c4e43aeda594547e106424d",
+      "url": "https://github.com/IvanSSpace/utilitumus/releases/download/mixer-v1.4.2/Mixer.zip",
+      "sha256": "9f3070009742f372639bfc8c56e18c6ea65a8a07e18cc3caccef439af710997c",
       "sizeMB": 2,
       "notes": [
-        "Смена трека, пауза и переключение вкладок больше не дают звуку на мгновение пройти без громкости и эквалайзера"
+        "Исправления по задаче №65 · Mixer"
       ]
     },
     {
