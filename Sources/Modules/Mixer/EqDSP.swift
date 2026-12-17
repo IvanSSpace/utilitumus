@@ -341,7 +341,7 @@ struct EqEngine {
     }
 
     /// Ниже порога без изменений, выше плавно к единице: наклон на пороге 1, щелчка нет.
-    @inline(__always) private static func softLimit(_ x: Double) -> Double {
+    @inline(__always) static func softLimit(_ x: Double) -> Double {
         let size = x < 0 ? -x : x
         guard size > limiterKnee else { return x }
         let over = (size - limiterKnee) / (1 - limiterKnee)

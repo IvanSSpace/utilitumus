@@ -54,9 +54,11 @@ final class ProcessTap {
     /// (обычно нет разрешения), а приложение при этом заглушено.
     var callbackCount: UInt32 { callbacks.pointee }
 
-    /// Множитель 0...1. Выше 1 не усиливаем.
+    /// Множитель 0...4 (0...400 %). Выше 1 сигнал мягко ограничивается в `render`.
+    static let maxGain = Float(MixerEq.maxVolume)
+
     func setGain(_ gain: Float) {
-        state[0] = max(0, min(1, gain))
+        state[0] = max(0, min(Self.maxGain, gain))
     }
 
     /// Максимальные амплитуды входа (до усиления) и выхода с прошлого вызова.
@@ -78,7 +80,7 @@ final class ProcessTap {
         self.processObjectIDs = processObjectIDs
         self.outputUID = outputUID
         eqBands = equalizer
-        state[0] = max(0, min(1, gain))
+        state[0] = max(0, min(Self.maxGain, gain))
         state[1] = state[0]
         state[2] = 0
         state[3] = 0
@@ -244,7 +246,15 @@ final class ProcessTap {
                         sample = src[f * inCh + min(c, inCh - 1)]
                     }
                     let shaped = eqHere ? eq.process(sample, channel: firstChannel + c) : sample
-                    let value = shaped * gain
+                    var value = shaped * gain
+                    if gain > 1 {
+                        if !(value > -1e6 && value < 1e6) {
+                            value = 0
+                        } else {
+                            let limited = EqEngine.softLimit(Double(value))
+                            value = Float(limited > 1 ? 1 : (limited < -1 ? -1 : limited))
+                        }
+                    }
                     dst[f * outCh + c] = value
                     peakIn = max(peakIn, abs(sample))
                     peakOut = max(peakOut, abs(value))

@@ -114,9 +114,14 @@ func wirePure() {
     await Task.yield()
     check(row()?.eq?.bands[0] == 12, "регулятор: сразу виден последний шаг")
     check(await until(3) { row()?.eq?.bands[0] == 12 && model.actionError == nil }, "регулятор: ответ утилиты совпал с последним шагом")
+    let bassBoosted = MixerEqSetting(enabled: true, preset: "bass_boosted", bands: MixerEq.presets.first { $0.id == "bass_boosted" }!.bands!)
+    await model.perform(.setEqualizer(id: target.id, enabled: true, preset: bassBoosted.preset, bands: bassBoosted.bands))
+    await model.perform(.setVolume(id: target.id, value: 4))
+    await model.read()
+    check(row()?.eq == bassBoosted && row()?.volume == 4, "Bass Boosted и 400 % видны в состоянии утилиты")
     await model.perform(.reset(id: target.id))
     await model.read()
-    check(row()?.eq == .off, "reset снимает эквалайзер")
+    check(row()?.eq == .off && row()?.volume == 1, "reset снимает эквалайзер и возвращает 100 %")
     await model.perform(.commitVolumes)
 }
 

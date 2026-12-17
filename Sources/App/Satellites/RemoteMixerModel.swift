@@ -18,7 +18,7 @@ final class RemoteMixerModel: RemoteModuleModel<MixerState, MixerAction>, MixerM
                            }
                        }
                        switch action {
-                       case .setVolume(let id, let value): if value.isFinite { edit(id) { $0.volume = min(max(value, 0), 1) } }
+                       case .setVolume(let id, let value): if value.isFinite { edit(id) { $0.volume = min(max(value, 0), MixerEq.maxVolume) } }
                        case .setMuted(let id, let on): edit(id) { $0.muted = on }
                        case .reset(let id): edit(id) { $0.volume = 1; $0.muted = false; if $0.eq != nil { $0.eq = .off } }
                        case .commitVolumes: break
@@ -61,7 +61,7 @@ final class RemoteMixerModel: RemoteModuleModel<MixerState, MixerAction>, MixerM
     override func dashboardState(base: DashState, status: LinkStatus?) -> DashState {
         let apps = state.apps
         guard let first = apps.first else { return DashState(text: "сейчас ничего не играет") }
-        let volume = first.volume < 0.995 ? " · \(Int((first.volume * 100).rounded())) %" : ""
+        let volume = abs(first.volume - 1) > 0.005 ? " · \(Int((first.volume * 100).rounded())) %" : ""
         if apps.count == 1 { return DashState(text: "играет \(first.name)\(volume)") }
         return DashState(text: "играют \(first.name) и ещё \(apps.count - 1)")
     }

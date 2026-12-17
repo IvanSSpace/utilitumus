@@ -155,7 +155,7 @@ final class MixerController: MixerModel {
     /// Шаг слайдера: громкость и gain тапа меняются сразу, без обхода HAL. Полный
     /// `refresh` нужен, только когда тап надо создать или убрать.
     func setVolume(_ value: Double, for id: String) {
-        let clamped = min(max(value, 0), 1)
+        let clamped = min(max(value, 0), MixerEq.maxVolume)
         let before = wantsTap(id)
         if clamped == 1 { volumes[id] = nil } else { volumes[id] = clamped }
         applyChange(id, wantsTapBefore: before)

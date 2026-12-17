@@ -290,8 +290,8 @@ func compatibility() {
     let read = try? JSONDecoder().decode(LinkReply<MixerState>.self, from: answer)
     check(read?.error == "Непонятная команда" && read?.state.apps.first?.volume == 0.5, "Микшер 1.3.0 на действие эквалайзера: отказ «\(read?.error ?? "нет")», состояние то же")
     // Самое длинное настоящее действие укладывается в предел связи.
-    let longest = LinkWire.encoded(MixerAction.setEqualizer(id: String(repeating: "a", count: 255), enabled: false, preset: "podcast", bands: [Double](repeating: -11.5, count: 10)))
-    check(longest.count < 512, "действие с id из 255 байт: \(longest.count) байт, предел 512")
+    let longest = LinkWire.encoded(MixerAction.setEqualizer(id: String(repeating: "a", count: 255), enabled: false, preset: "bass_boosted", bands: [Double](repeating: -11.5, count: 10)))
+    check(longest.count < 512, "действие с id из 255 байт и bass_boosted: \(longest.count) байт, предел 512")
 }
 
 // MARK: - Проверки контроллера
@@ -373,7 +373,9 @@ func compatibility() {
     check(c.apps.first?.volume == 1, "шаг ползунка списки пока не публикует")
     check(c.wireState.apps.first?.volume == 0.3, "но состояние уже говорит 0,3: ответ не откатит ползунок")
     check(c.handle(.commitVolumes) == nil && c.apps.first?.volume == 0.3 && persisted()["com.a.music"] == 0.3, "commitVolumes публикует и пишет на диск")
-    check(c.handle(.setVolume(id: "com.a.music", value: 5)) == nil && c.volume(for: "com.a.music") == 1, "громкость 5 зажата до 1")
+    check(c.handle(.setVolume(id: "com.a.music", value: 4)) == nil && c.volume(for: "com.a.music") == 4, "громкость 4 (400 %) принята")
+    check(c.handle(.setVolume(id: "com.a.music", value: 5)) == nil && c.volume(for: "com.a.music") == 4, "громкость 5 зажата до 4")
+    check(c.handle(.setVolume(id: "com.a.music", value: 1)) == nil && c.volume(for: "com.a.music") == 1, "громкость 1 (100 %) принята")
     check(c.handle(.setVolume(id: "com.a.music", value: -3)) == nil && c.volume(for: "com.a.music") == 0, "громкость −3 зажата до 0")
     check(c.handle(.setMuted(id: "com.a.music", muted: true)) == nil && c.wireState.apps.first?.muted == true, "setMuted виден в состоянии")
     check(c.handle(.reset(id: "com.a.music")) == nil && c.wireState.apps.first == MixerAppState(id: "com.a.music", name: "Музыка", volume: 1, muted: false, eq: .off), "reset возвращает 100 % и звук")
@@ -393,6 +395,8 @@ func compatibility() {
     check(send("com.c.idle", voice) == nil && send("com.c.idle", .off) == nil && c.equalizer(for: "com.c.idle") == .off, "молчащему можно настроить заранее и снять")
     check(send("com.c.idle", flatOn) == nil && c.equalizer(for: "com.c.idle") == flatOn, "включённый ровный помнится")
     check(send("com.c.idle", .off) == nil && c.handle(.commitVolumes) == nil && MixerEqSettings.read(from: mixerStandDefaults) == ["com.a.music": off], "ненастроенного на диске нет")
+    let bassBoosted = MixerEqSetting(enabled: true, preset: "bass_boosted", bands: MixerEq.presets.first { $0.id == "bass_boosted" }!.bands!)
+    check(send("com.a.music", bassBoosted) == nil && c.equalizer(for: "com.a.music") == bassBoosted, "режим Bass Boosted принят")
     check(c.handle(.reset(id: "com.a.music")) == nil && c.equalizer(for: "com.a.music") == .off && MixerEqSettings.read(from: mixerStandDefaults).isEmpty, "reset снимает и эквалайзер")
     // Громкости на месте: старая версия читает свой ключ.
     check(c.handle(.setVolume(id: "com.a.music", value: 0.5)) == nil && c.handle(.commitVolumes) == nil && persisted()["com.a.music"] == 0.5, "ключ громкостей прежний")

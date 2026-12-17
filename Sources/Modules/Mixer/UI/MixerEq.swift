@@ -1,6 +1,7 @@
 /// Эквалайзер глазами экрана и связи: полосы, пределы, режимы, проверка значений.
 /// Файл входит и в лаунчер, поэтому здесь нет ни формул, ни звука: они в `EqDSP.swift`, только в утилите.
 enum MixerEq {
+    static let maxVolume = 4.0
     static let bandCount = 10
     static let minGain = -12.0
     static let maxGain = 12.0
@@ -26,6 +27,7 @@ enum MixerEq {
         Preset(id: "podcast", title: "Подкасты", bands: [-6, -4, -1, 1, 2, 3, 3, 2, 0, -2]),
         Preset(id: "music", title: "Музыка", bands: [4, 3, 1, 0, -1, -1, 0, 1, 3, 3.5]),
         Preset(id: "night", title: "Поздно ночью", bands: [-8, -6, -4, -1, 0, 1, 1, 0, -3, -6]),
+        Preset(id: "bass_boosted", title: "Bass Boosted", bands: [12, 10, 6, 3, 0, 0, 0, 0, 0, 0]),
         Preset(id: customID, title: "Свой", bands: nil),
     ]
 

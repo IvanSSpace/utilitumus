@@ -79,7 +79,7 @@ private struct MixerRow: View, Equatable {
                     dragging = value
                     onVolume(value)
                 }
-            ), in: 0...1, onEditingChanged: { editing in
+            ), in: 0...(app.eq == nil ? 1 : MixerEq.maxVolume), onEditingChanged: { editing in
                 if !editing { onCommit(); dragging = nil }
             })
             .tint(tint)
@@ -435,8 +435,8 @@ struct MixerView<Model: MixerModel>: View {
                 if !model.otherApps.isEmpty { othersSection() }
 
                 Note(model.runsInUtility
-                     ? "Выше 100 % громкость не поднять. Микшер работает и без Utilitumus. Выключи модуль или выйди из Микшера, и всё вернётся как было."
-                     : "Выше 100 % громкость не поднять. При выходе из Utilitumus всё возвращается как было.")
+                     ? "Громкость до 400 % с мягким ограничением. Микшер работает и без Utilitumus. Выключи модуль или выйди из Микшера, и всё вернётся как было."
+                     : "Громкость до 400 % с мягким ограничением. При выходе из Utilitumus всё возвращается как было.")
             }
         }
         .onPageActive { model.setScreenVisible($0) }

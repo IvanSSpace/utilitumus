@@ -22,7 +22,7 @@ extension MixerController {
         case .setVolume(let id, let value):
             guard value.isFinite else { return "Такой громкости нет" }
             guard issued(id) else { return unknown }
-            setVolume(value, for: id) // Диапазон 0...1 держит сам setVolume.
+            setVolume(value, for: id) // Диапазон 0...4 держит сам setVolume.
         case .setMuted(let id, let on):
             guard issued(id) else { return unknown }
             setMuted(on, for: id)

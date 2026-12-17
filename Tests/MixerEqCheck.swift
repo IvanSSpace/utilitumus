@@ -188,6 +188,7 @@ func response() {
     // Режимы звучат так, как задуманы: знак верный, и обещанное заметно.
     let gain = { (id: String, f: Double) in measured(preset(id), at: f, rate: 48000) }
     check(gain("bass", 64) - gain("bass", 1000) > 4.5, "«Больше баса»: 64 Гц громче 1 кГц")
+    check(gain("bass_boosted", 64) - gain("bass_boosted", 1000) > gain("bass", 64) - gain("bass", 1000) + 2, "«Bass Boosted»: бас сильнее «Больше баса»")
     check(gain("treble", 16000) - gain("treble", 250) > 4.5, "«Больше верхов»: 16 кГц громче 250 Гц")
     check(gain("voice", 2000) - gain("voice", 32) > 8, "«Голос»: 2 кГц громче 32 Гц")
     check(gain("podcast", 1000) - gain("podcast", 32) > 6 && gain("podcast", 1000) - gain("podcast", 16000) > 2, "«Подкасты»: середина громче краёв")
@@ -587,9 +588,9 @@ func validation() {
     for id in ["", "voice ", "Голос", "CUSTOM", String(repeating: "a", count: 300), "<script>"] {
         check(!MixerEqSetting(enabled: true, preset: id, bands: MixerEq.flat).isValid, "режим «\(id.prefix(10))»: отказ")
     }
-    check(MixerEq.presets.map(\.title) == ["Ровно", "Больше баса", "Больше верхов", "Голос", "Подкасты", "Музыка", "Поздно ночью", "Свой"], "восемь режимов по заданию")
+    check(MixerEq.presets.map(\.title) == ["Ровно", "Больше баса", "Больше верхов", "Голос", "Подкасты", "Музыка", "Поздно ночью", "Bass Boosted", "Свой"], "девять режимов с Bass Boosted")
     check(MixerEq.presets.allSatisfy { p in p.bands.map(MixerEq.isValid) ?? (p.id == MixerEq.customID) } && MixerEq.isFlat(preset("flat")), "значения режимов верны, «Ровно» ровный, у «Своего» значений нет")
-    check(Set(MixerEq.presets.compactMap(\.bands)).count == 7, "значения режимов различаются")
+    check(Set(MixerEq.presets.compactMap(\.bands)).count == 8, "значения режимов различаются")
     check(MixerEq.bandTitles.count == MixerEq.bandCount, "подписей столько же, сколько полос")
 
     // Выключатель и режим.
@@ -696,6 +697,34 @@ func load() {
     input.deallocate(); output.deallocate()
 }
 
+func boost() {
+    let flat = engine(MixerEq.flat, rate: 48000)
+    defer { flat.deallocate() }
+    let quiet = sine(440, rate: 48000, frames: 4096, amplitude: 0.1)
+    let unity = run(quiet, tap: TapState(gain: 1), eq: flat)
+    check(zip(quiet, unity).allSatisfy { $0.bitPattern == $1.bitPattern }, "100 % без эквалайзера: выход равен входу без затухания")
+
+    let x4Quiet = run(quiet, tap: TapState(gain: ProcessTap.maxGain), eq: flat)
+    let ratio = rms(x4Quiet[...]) / rms(quiet[...])
+    check(abs(ratio - 4.0) < 0.01, "400 % на тихом сигнале: усиление ровно ×4, измерено \(String(format: "%.3f", ratio))")
+
+    let loud = sine(440, rate: 48000, frames: 8192, amplitude: 1.0)
+    let x4Loud = run(loud, tap: TapState(gain: ProcessTap.maxGain), eq: flat)
+    let peakLoud = x4Loud.map { abs($0) }.max() ?? 0
+    check(x4Loud.allSatisfy { $0.isFinite } && peakLoud > 0.9 && peakLoud <= 1, "400 % на полном размахе: мягкое ограничение в [−1; 1], пик \(peakLoud)")
+
+    let bassEq = engine(preset("bass_boosted"), rate: 48000)
+    defer { bassEq.deallocate() }
+    let x4Bass = run(loud, tap: TapState(gain: ProcessTap.maxGain), eq: bassEq)
+    check(x4Bass.allSatisfy { $0.isFinite && abs($0) <= 1 }, "400 % с Bass Boosted: выход конечен и в [−1; 1]")
+
+    for (name, bad) in [("NaN", Float.nan), ("+Inf", Float.infinity), ("−Inf", -Float.infinity), ("1e30", 1e30)] {
+        let burst = [Float](repeating: bad, count: 256)
+        let out = run(burst, tap: TapState(gain: ProcessTap.maxGain), eq: flat)
+        check(out.allSatisfy { $0.isFinite && abs($0) <= 1 }, "400 %, вход \(name): выход конечен и в пределах")
+    }
+}
+
 @main
 enum Main {
     static func main() {
@@ -704,6 +733,7 @@ enum Main {
         settings()
         response()
         bypass()
+        boost()
         extremes()
         poison()
         jumps()
