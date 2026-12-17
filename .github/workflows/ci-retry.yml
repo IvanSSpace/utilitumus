@@ -1,0 +1,63 @@
+name: Retry CI on runner shortage
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency: retry-ci-${{ github.event.workflow_run.id }}
+    steps:
+      # Не загружаем код или артефакты исходного запуска с правами actions:write.
+      - name: Проверить причину и повторить исходный CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$RUN_ID"
+          jobs=$(gh api "$run/attempts/$ATTEMPT/jobs")
+          job=$(jq -r '
+            select(.total_count == 1) | .jobs[0] |
+            select(.name == "build" and .conclusion == "cancelled" and
+                   (.labels | any(startswith("macos-"))) and
+                   (.runner_name // "") == "" and (.steps | length) == 0) |
+            .id // empty' <<< "$jobs")
+          if [[ -z "$job" ]]; then
+            echo "Нет отменённой сборки без macOS-раннера."
+            exit 0
+          fi
+
+          notes=$(gh api "$repo/check-runs/$job/annotations")
+          if ! jq -e 'any(.[]; .annotation_level == "failure" and
+            (.message | contains("The job was not acquired by Runner of type hosted")))' <<< "$notes" >/dev/null; then
+            echo "GitHub не подтвердил сбой назначения раннера."
+            exit 0
+          fi
+
+          # За время ожидания пользователь мог запустить повтор вручную.
+          current=$(gh api "$run")
+          if ! jq -e --argjson attempt "$ATTEMPT" '
+            .run_attempt == $attempt and $attempt < 3 and
+            .status == "completed" and .conclusion == "failure" and
+            .event == "push" and .path == ".github/workflows/ci.yml"' <<< "$current" >/dev/null; then
+            echo "Запуск уже изменился или исчерпан лимит повторов."
+            exit 0
+          fi
+          gh api --method POST "$run/rerun"
+          echo "CI $RUN_ID: запрошена попытка $((ATTEMPT + 1)) из 3."
