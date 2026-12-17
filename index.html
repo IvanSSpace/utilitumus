@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Utilitumus — 13 утилит для Mac</title>
+    <meta
+      name="description"
+      content="Собери свой набор утилит для macOS. Управляй громкостью приложений, возвращай текст из буфера и выбирай браузер для каждой ссылки."
+    />
+    <link rel="icon" href="assets/icon.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="catalog.js" defer></script>
+    <script src="site.js" defer></script>
+    <script src="water.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <div lang="ja">『Utilitumus』公式サイト</div>
+          <h1>UTILITUMUS</h1>
+        </div>
+        <div class="crest" aria-hidden="true">Utilitumus</div>
+        <small>© RaUtsumi</small>
+      </header>
+      <section class="scene" aria-label="Utilitumus для Mac">
+        <div class="artwork" aria-hidden="true">
+          <img src="assets/moon.webp" alt="" fetchpriority="high" />
+          <canvas class="water" width="972" height="100"></canvas>
+        </div>
+        <span class="command" aria-hidden="true">⌘</span>
+        <div class="corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="menu">
+          <div class="intro">
+            <h2>— Набор утилит для Mac —</h2>
+            <div class="version">Версия 0.9.6</div>
+            <div class="tagline">13 утилит в одном окне</div>
+            <strong>Выбери свои!</strong>
+            <div class="requirements">macOS 14.2 и новее · Apple Silicon</div>
+          </div>
+          <div class="menu-item">
+            <a
+              aria-describedby="tip-download"
+              class="glass download"
+              href="https://github.com/RaUtsumi/utilitumus/releases/latest/download/Utilitumus.zip"
+            >
+              Скачать Utilitumus <em lang="en">Download for Mac</em> </a
+            ><span id="tip-download" role="tooltip" hidden
+              >Архив для Mac<br />с чипом Apple Silicon</span
+            >
+          </div>
+          <nav aria-label="Разделы сайта">
+            <div class="menu-item">
+              <button aria-describedby="tip-about" class="glass" data-page="about">
+                О программе <em lang="en">About</em></button
+              ><span id="tip-about" role="tooltip" hidden>Как устроен<br />Utilitumus</span>
+            </div>
+            <div class="menu-item">
+              <button aria-describedby="tip-tools" class="glass" data-page="tools">
+                Утилиты <em lang="en">Utilities</em></button
+              ><span id="tip-tools" role="tooltip" hidden>Все 13 утилит<br />и их возможности</span>
+            </div>
+            <div class="menu-item">
+              <button aria-describedby="tip-install" class="glass" data-page="install">
+                Установка <em lang="en">Install</em></button
+              ><span id="tip-install" role="tooltip" hidden
+                >От загрузки архива<br />до первого запуска</span
+              >
+            </div>
+            <div class="menu-item">
+              <button aria-describedby="tip-news" class="glass" data-page="news">
+                Что нового <em lang="en">Updates</em></button
+              ><span id="tip-news" role="tooltip" hidden>Что изменилось<br />в версии 0.9.6</span>
+            </div>
+          </nav>
+          <div class="extras">
+            <div class="menu-item">
+              <button aria-describedby="tip-faq" data-page="faq">Вопросы и ответы</button
+              ><span id="tip-faq" role="tooltip" hidden>Работа в фоне<br />и разрешения macOS</span>
+            </div>
+            <div class="menu-item">
+              <a
+                aria-describedby="tip-github"
+                href="https://github.com/RaUtsumi/utilitumus"
+                target="_blank"
+                rel="noopener"
+                >Исходный код на GitHub</a
+              ><span id="tip-github" role="tooltip" hidden>Код проекта<br />и история правок</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <nav class="banners" aria-label="Быстрый доступ к утилитам">
+        <button data-tool="mixer"><i aria-hidden="true"></i>Микшер</button>
+        <button data-tool="clipboard"><i aria-hidden="true"></i>Буфер</button>
+        <button data-tool="awake"><i aria-hidden="true">☾</i>Не спать</button>
+        <button data-tool="voice"><i aria-hidden="true"></i>Голос</button>
+        <button data-tool="browser"><i aria-hidden="true">◎</i>Браузер</button>
+        <button data-tool="keyboard"><i aria-hidden="true">Fn</i>Клавиатура</button>
+      </nav>
+      <footer>
+        <b>UTILITUMUS</b>
+        <span>© RaUtsumi</span>
+        <a href="https://github.com/RaUtsumi/utilitumus/blob/main/LICENSE" target="_blank" rel="noopener"
+          >GPL-3.0</a
+        >
+        <button id="theme" aria-label="Сменить тему">Сменить тему</button>
+      </footer>
+    </main>
+
+    <dialog aria-labelledby="heading">
+      <div class="titlebar">
+        <h2 id="heading"></h2>
+        <button id="close" aria-label="Закрыть">×</button>
+      </div>
+      <div class="content">
+        <section id="about" hidden>
+          <p>
+            <img src="assets/icon.png" width="76" height="76" alt="" />Utilitumus собирает в одном окне
+            инструменты для повседневных задач на Mac. В Сторе выбери нужные утилиты и нажми «＋» рядом с
+            каждой.
+          </p>
+          <p>
+            Например, перед звонком приглуши музыку в «Микшере», а в «Звуке» закрепи микрофон MacBook.
+            Даже если подключишь наушники, собеседники продолжат слышать тебя через выбранный микрофон.
+          </p>
+          <p>
+            Закрой центр, и установленные утилиты продолжат работать. Любую из них можно выключить или
+            удалить отдельно.
+          </p>
+          <button class="link" data-page="tools">Посмотреть все 13 утилит →</button>
+        </section>
+        <section id="tools" hidden>
+          <div id="choices" role="group" aria-label="Выбери утилиту"></div>
+          <div aria-live="polite">
+            <h3 id="tool-name"></h3>
+            <p id="description"></p>
+          </div>
+          <button class="link" data-page="install">Как установить →</button>
+        </section>
+        <section id="install" hidden>
+          <p>Понадобится Mac с чипом Apple Silicon и macOS 14.2 или новее.</p>
+          <ol>
+            <li>
+              <a href="https://github.com/RaUtsumi/utilitumus/releases/latest/download/Utilitumus.zip"
+                >Скачай Utilitumus.zip</a
+              >
+              и распакуй архив.
+            </li>
+            <li>
+              Перетащи Utilitumus в «Программы» и открой его. Если macOS заблокирует запуск, сверься с
+              <a href="https://github.com/RaUtsumi/utilitumus#установка" target="_blank" rel="noopener"
+                >инструкцией проекта</a
+              >.
+            </li>
+            <li>
+              Открой «Стор» и нажми «＋» рядом с нужной утилитой. При первом включении она может
+              запросить разрешение macOS.
+            </li>
+          </ol>
+          <button class="link" data-page="tools">Выбрать утилиты →</button>
+        </section>
+        <section id="news" hidden>
+          <h3>Версия 0.9.6</h3>
+          <ul>
+            <li>
+              Нажми ⌃ Enter или ⌘ Enter, чтобы сделать снимок окна и добавить комментарий. Черновики и
+              история репортов остаются на Mac.
+            </li>
+            <li>В «Звуке» можно регулировать громкость активного микрофона.</li>
+            <li>В «Браузере» теперь можно добавить своё приложение в панель выбора.</li>
+          </ul>
+          <a href="https://github.com/RaUtsumi/utilitumus/releases" target="_blank" rel="noopener"
+            >Все выпуски на GitHub ↗</a
+          >
+        </section>
+        <section id="faq" hidden>
+          <h3>Нужно держать окно открытым?</h3>
+          <p>Нет. Каждая утилита работает самостоятельно, даже после выхода из центра.</p>
+          <h3>Зачем нужны разрешения macOS?</h3>
+          <p>
+            Они зависят от задачи. Например, «Микшеру» нужен доступ к системному звуку. Разрешение
+            запрашивает сама утилита при включении.
+          </p>
+          <h3>Как скрыть утилиту и оставить её в работе?</h3>
+          <p>
+            Нажми правой кнопкой на неё в боковой панели и выбери «Скрыть из панели». Чтобы остановить
+            её, выбери «Выключить модуль».
+          </p>
+        </section>
+      </div>
+    </dialog>
+  </body>
+</html>
