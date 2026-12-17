@@ -54,6 +54,8 @@ struct ClipboardState: Codable, Equatable {
     var keyState: ClipboardKeyState? = nil
     /// Скрывать панель на снимках и записи экрана. nil — утилита старше этой настройки: строки на экране нет.
     var hidesPanelFromCapture: Bool? = nil
+    /// Показывать панель поверх всех окон (оверлей). nil — утилита старше этой настройки: строки на экране нет.
+    var panelOverlay: Bool? = nil
 }
 
 extension ClipboardState {
@@ -64,7 +66,8 @@ extension ClipboardState {
                   spaceCounts: Dictionary(uniqueKeysWithValues: model.spaces.map { ($0.id.uuidString, model.count(inSpace: $0.id)) }),
                   recent: recent, hotKeyLabel: model.hotKeyLabel, hotKeyError: model.hotKeyError,
                   storeError: model.storeError, storeNotice: model.storeNotice, limit: model.limit,
-                  excludedApps: model.excludedApps, axTrusted: model.axTrusted, hidesPanelFromCapture: model.hidesPanelFromCapture)
+                  excludedApps: model.excludedApps, axTrusted: model.axTrusted,
+                  hidesPanelFromCapture: model.hidesPanelFromCapture, panelOverlay: model.panelOverlay)
     }
 }
 
@@ -87,6 +90,7 @@ enum ClipboardAction: Codable, Equatable {
     case setHotKey(keyCode: UInt32, modifiers: UInt32)
     case resetHotKey
     case setHidesPanelFromCapture(on: Bool)
+    case setPanelOverlay(on: Bool)
 
     init(from decoder: Decoder) throws {
         let wire = try LinkActionFields(from: decoder)
@@ -128,6 +132,9 @@ enum ClipboardAction: Codable, Equatable {
         case "setHidesPanelFromCapture":
             try wire.fields("on")
             self = .setHidesPanelFromCapture(on: try wire.field("on"))
+        case "setPanelOverlay":
+            try wire.fields("on")
+            self = .setPanelOverlay(on: try wire.field("on"))
         default:
             throw wire.refuse()
         }
@@ -221,6 +228,8 @@ extension ClipboardModel {
             setHotKey(keyCode: keyCode, modifiers: modifiers)
         case .setHidesPanelFromCapture(let on):
             setHidesPanelFromCapture(on)
+        case .setPanelOverlay(let on):
+            setPanelOverlay(on)
         }
         return nil
     }

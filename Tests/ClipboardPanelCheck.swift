@@ -678,11 +678,16 @@ final class StandPanel: NSPanel {
     var orderedOutAt = 0.0
     /// Каждый вывод на экран: с какой альфой, ловило ли окно мышь, было ли ключевым.
     var orders: [(alpha: CGFloat, mouse: Bool, key: Bool)] = []
+    var orderFrontRegardlessCount = 0
     override var canBecomeKey: Bool { false }
     override var isKeyWindow: Bool { fakeKey }
     override func makeKeyAndOrderFront(_ sender: Any?) {
         fakeKey = true
         orderFront(sender)
+    }
+    override func orderFrontRegardless() {
+        orderFrontRegardlessCount += 1
+        super.orderFrontRegardless()
     }
     override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
         if place != .out { orders.append((alphaValue, !ignoresMouseEvents, fakeKey)) }
@@ -717,6 +722,9 @@ final class StandPanel: NSPanel {
             let content = real.contentView
             real.contentView = nil
             let panel = StandPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+            panel.level = real.level
+            panel.collectionBehavior = real.collectionBehavior
+            panel.sharingType = real.sharingType
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.isReleasedWhenClosed = false
@@ -3146,6 +3154,90 @@ func titlePoint(card: Int) -> NSPoint {
     stand.close()
 }
 
+// MARK: - Режим оверлея панели
+
+/// Настройка «Показывать панель оверлеем»: по умолчанию включена, нечитаемое значение — тоже включена.
+/// Выключили — окно становится обычным (`.normal`, без закрытия по клику мимо) и поднимается `orderFrontRegardless`
+/// при показе и при фактическом переходе уровня в `.normal`, но не при посторонних изменениях `UserDefaults`.
+@MainActor func checkOverlaySetting() async {
+    let key = ClipboardPanelHost.overlayModeKey
+    let unrelatedKey = "Clipboard.OverlayCheckUnrelated"
+    Kit.defaults.removeObject(forKey: key)
+    Kit.defaults.removeObject(forKey: unrelatedKey)
+    defer {
+        Kit.defaults.removeObject(forKey: key)
+        Kit.defaults.removeObject(forKey: unrelatedKey)
+    }
+    let controller = ClipboardController.shared
+    let defaultPanel = ClipboardPanelHost.makePanel(ClipboardPanelModel())
+    check(ClipboardPanelHost.isOverlayMode && controller.panelOverlay == true
+          && defaultPanel.level == .popUpMenu
+          && defaultPanel.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary],
+          "по умолчанию панель открывается оверлеем")
+    Kit.defaults.set("не bool", forKey: key)
+    check(ClipboardPanelHost.isOverlayMode && ClipboardPanelHost.panelLevel == .popUpMenu,
+          "значение оверлея не читается как да/нет — остаётся оверлей")
+    Kit.defaults.removeObject(forKey: key)
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clip-overlay-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = ClipboardStore(directory: dir, key: SymmetricKey(size: .bits256), limit: 100)
+    store.ingest(ClipSnapshot(types: [], text: "запись", sourceBundleID: "test.source", sourceName: "Источник"))
+    controller.attach(store)
+    defer { controller.detachStore() }
+
+    let stand = LeaveStand(wired: true)
+    stand.host.hidesOnOutsideClick = true
+    stand.host.prewarm(controller: controller)
+    guard let panel = stand.panel else { return check(false, "прогрев создал окно для проверки оверлея") }
+    check(panel.level == .popUpMenu && !panel.isVisible && panel.orderFrontRegardlessCount == 0,
+          "прогретое окно создано оверлеем и не поднималось")
+
+    // Выключили на прогретом скрытом окне: уровень сменился, окно не показалось и orderFrontRegardless не звался.
+    controller.setPanelOverlay(false)
+    check(panel.level == .normal && panel.collectionBehavior == [.moveToActiveSpace]
+          && !panel.isVisible && panel.orderFrontRegardlessCount == 0 && !stand.model.isOverlayMode,
+          "выключили оверлей на скрытом окне: уровень .normal, модель синхронизирована, окно не показалось")
+
+    // Открытие в не-оверлейном режиме: окно открывается сверху и без слежения за кликами мимо.
+    stand.host.show(controller: controller)
+    await pause(0.3)
+    check(stand.host.isVisible && panel.level == .normal && !stand.host.outsideClickMonitorsInstalled
+          && stand.host.monitorsInstalled && panel.orderFrontRegardlessCount == 1,
+          "без оверлея панель открывается сверху (orderFrontRegardless) и не ставит мониторы клика мимо")
+
+    // Постороннее изменение UserDefaults при открытом не-оверлейном окне НЕ должно вызывать orderFrontRegardless.
+    Kit.defaults.set("value-1", forKey: unrelatedKey)
+    await pause(0.05)
+    check(panel.orderFrontRegardlessCount == 1,
+          "постороннее изменение UserDefaults не поднимает обычное окно панели (count=\(panel.orderFrontRegardlessCount))")
+
+    // Включили оверлей на открытой панели: уровень стал .popUpMenu, мониторы клика мимо появились, orderFrontRegardless не звался.
+    controller.setPanelOverlay(true)
+    check(panel.level == .popUpMenu && panel.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+          && stand.host.outsideClickMonitorsInstalled && stand.model.isOverlayMode && panel.orderFrontRegardlessCount == 1,
+          "включили оверлей на открытой панели: уровень .popUpMenu, мониторы клика мимо включены, orderFrontRegardless не звался")
+
+    // Выключили оверлей из меню панели: контроллер уведомил настройки, уровень перешёл в .normal, orderFrontRegardless вызвался один раз.
+    var controllerNotified = false
+    let sub = controller.objectWillChange.sink { controllerNotified = true }
+    defer { sub.cancel() }
+    stand.model.setOverlayMode(false)
+    check(controllerNotified && controller.panelOverlay == false && Kit.defaults.object(forKey: key) as? Bool == false
+          && panel.level == .normal && !stand.host.outsideClickMonitorsInstalled && panel.orderFrontRegardlessCount == 2,
+          "выключение оверлея из меню панели синхронизируется с контроллером и поднимает окно при переходе в .normal")
+
+    // Повторное постороннее изменение UserDefaults снова не вызывает orderFrontRegardless.
+    Kit.defaults.set("value-2", forKey: unrelatedKey)
+    await pause(0.05)
+    check(panel.orderFrontRegardlessCount == 2,
+          "повторное постороннее изменение UserDefaults не поднимает окно панели (count=\(panel.orderFrontRegardlessCount))")
+
+    stand.host.hide()
+    _ = await waitUntil(2) { stand.settledGone }
+    stand.close()
+}
+
 // MARK: - Превью файла из «спрашиваемой» папки
 
 /// Строки вида кнопки на карточке: карточка несёт `ClipFileAsk` значением, его текст виден только в его собственном `body`.
@@ -3406,6 +3498,7 @@ enum Main {
             await checkFileThumbnail(out: out)
             await checkCardFit(out: out)
             await checkCaptureSetting()
+            await checkOverlaySetting()
             await checkFilePreview(out: out)
             await checkLiveEvents()
             checkDragSourceMask()

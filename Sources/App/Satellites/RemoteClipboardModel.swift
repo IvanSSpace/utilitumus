@@ -36,6 +36,7 @@ final class RemoteClipboardModel: RemoteModuleModel<ClipboardState, ClipboardAct
                            if !state.excludedApps.contains(id) { state.excludedApps.append(id) }
                        case .removeExcluded(let id): state.excludedApps.removeAll { $0 == id }
                        case .setHidesPanelFromCapture(let on): state.hidesPanelFromCapture = on
+                       case .setPanelOverlay(let on): state.panelOverlay = on
                        default: break
                        }
                    })
@@ -97,6 +98,7 @@ final class RemoteClipboardModel: RemoteModuleModel<ClipboardState, ClipboardAct
     var excludedApps: [String] { state.excludedApps }
     var axTrusted: Bool { state.axTrusted }
     var hidesPanelFromCapture: Bool? { state.hidesPanelFromCapture }
+    var panelOverlay: Bool? { state.panelOverlay }
 
     func togglePanel() { send(.togglePanel) }
     func refreshPermissions() { send(.refreshPermissions) }
@@ -115,4 +117,5 @@ final class RemoteClipboardModel: RemoteModuleModel<ClipboardState, ClipboardAct
     func suspendHotKey() { send(.suspendHotKey) }
     func resumeHotKey() { send(.resumeHotKey) }
     func setHidesPanelFromCapture(_ on: Bool) { send(.setHidesPanelFromCapture(on: on)) }
+    func setPanelOverlay(_ on: Bool) { send(.setPanelOverlay(on: on)) }
 }

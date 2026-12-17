@@ -52,6 +52,8 @@ final class FakeClipboardModel: ClipboardModel {
     @Published var modifiers = UInt32(cmdKey | shiftKey)
     /// nil — как у утилиты старше настройки: строки нет, экран как прежний.
     @Published var hidesPanelFromCapture: Bool?
+    /// nil — как у утилиты старше настройки: строки нет, экран как прежний.
+    @Published var panelOverlay: Bool?
     /// Хранилище не открыто: как у контроллера, `addSpace` молчит.
     var storeOpen = true
     /// Как свой bundle id у контроллера: `addExcluded` молчит.
@@ -121,6 +123,7 @@ final class FakeClipboardModel: ClipboardModel {
     func suspendHotKey() { calls.append("suspendHotKey") }
     func resumeHotKey() { calls.append("resumeHotKey") }
     func setHidesPanelFromCapture(_ on: Bool) { calls.append("setHidesPanelFromCapture"); hidesPanelFromCapture = on }
+    func setPanelOverlay(_ on: Bool) { calls.append("setPanelOverlay"); panelOverlay = on }
 }
 
 /// Подставляется в старый экран вместо настоящего контроллера: поля те, что он читал.
@@ -183,8 +186,9 @@ let threeSpaces = [ClipSpace(id: spaceA, name: "Работа", colorID: "blue"),
         .removeExcluded(bundleID: "com.example.app"), .suspendHotKey, .resumeHotKey,
         .setHotKey(keyCode: 9, modifiers: UInt32(cmdKey)), .resetHotKey,
         .setHidesPanelFromCapture(on: true), .setHidesPanelFromCapture(on: false),
+        .setPanelOverlay(on: true), .setPanelOverlay(on: false),
     ]
-    check(actions.count == 18, "действий 18")
+    check(actions.count == 20, "действий 20")
     for action in actions {
         let data = try! encoder.encode(action)
         let back = try? JSONDecoder().decode(ClipboardAction.self, from: data)
@@ -192,7 +196,8 @@ let threeSpaces = [ClipSpace(id: spaceA, name: "Работа", colorID: "blue"),
               "действие туда и обратно: \(String(decoding: data, as: UTF8.self))")
     }
     for bad in [#"{"explode":{}}"#, #"{"setLimit":{"value":"много"}}"#, #"{"setLimit":{}}"#, #"{"deleteSpace":{"id":"не-uuid"}}"#, "{}", "[]",
-                #"{"setHidesPanelFromCapture":{}}"#, #"{"setHidesPanelFromCapture":{"on":"да"}}"#, #"{"setHidesPanelFromCapture":{"on":true,"x":1}}"#] {
+                #"{"setHidesPanelFromCapture":{}}"#, #"{"setHidesPanelFromCapture":{"on":"да"}}"#, #"{"setHidesPanelFromCapture":{"on":true,"x":1}}"#,
+                #"{"setPanelOverlay":{}}"#, #"{"setPanelOverlay":{"on":"да"}}"#, #"{"setPanelOverlay":{"on":true,"x":1}}"#] {
         check((try? JSONDecoder().decode(ClipboardAction.self, from: Data(bad.utf8))) == nil, "не разбирается: \(bad)")
     }
     // Чужой ключ разбор не видит; отсекает его сверка с кодированием в общем помощнике, и она здесь срабатывает.
@@ -350,6 +355,8 @@ func fullFixture() -> Fixture {
     accepts(.setHotKey(keyCode: 9, modifiers: UInt32(controlKey | optionKey)), "setHotKey") { model.keyCode == 9 }
     accepts(.setHidesPanelFromCapture(on: false), "setHidesPanelFromCapture") { model.hidesPanelFromCapture == false }
     accepts(.setHidesPanelFromCapture(on: true), "setHidesPanelFromCapture") { model.hidesPanelFromCapture == true }
+    accepts(.setPanelOverlay(on: false), "setPanelOverlay") { model.panelOverlay == false }
+    accepts(.setPanelOverlay(on: true), "setPanelOverlay") { model.panelOverlay == true }
     accepts(.setHotKey(keyCode: 122, modifiers: 0), "setHotKey") { model.keyCode == 122 }
     accepts(.clearHistory, "clearHistory") { model.historyCount == 0 }
 }
@@ -645,6 +652,62 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     check(olderTab.hidesPanelFromCapture == nil && differingPixels(olderShot, rowShot) == 0, "утилита без настройки: у центра строки нет, экран прежний")
 }
 
+// MARK: - Настройка «Показывать панель оверлеем»
+
+@MainActor func checkOverlaySetting(out: String) async {
+    let old = FakeClipboardModel(fullFixture())
+    let oldData = try! encoder.encode(old.wireState)
+    check(!String(decoding: oldData, as: UTF8.self).contains("panelOverlay"), "без значения поля panelOverlay в состоянии нет: старый вид")
+    let oldBack = try? JSONDecoder().decode(ClipboardState.self, from: oldData)
+    check(oldBack != nil && oldBack?.panelOverlay == nil, "старое состояние без panelOverlay читается, значение неизвестно")
+
+    let utility = FakeClipboardModel(fullFixture())
+    utility.panelOverlay = true
+    utility.showsWireRows = true
+    let data = try! encoder.encode(utility.wireState)
+    let top = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    check(top["panelOverlay"] as? Bool == true, "значение оверлея идёт в состоянии")
+    let back = try? JSONDecoder().decode(ClipboardState.self, from: data)
+    check(back == utility.wireState && back.flatMap { try? encoder.encode($0) } == data, "состояние с panelOverlay туда и обратно, байты те же")
+
+    func remote(over model: FakeClipboardModel) async -> RemoteClipboardModel {
+        let link = RemoteModuleLink(state: { LinkWire.encoded(model.wireState) },
+                                    action: { LinkWire.handle($0, as: ClipboardAction.self, limit: 1024, state: { model.wireState }) { model.handle($0) } },
+                                    setWatch: { _ in }, onPing: { _ in })
+        let tab = RemoteClipboardModel(id: "test.clipboard.overlay", link: link, canRead: { true })
+        await tab.read()
+        return tab
+    }
+    let tab = await remote(over: utility)
+    check(tab.panelOverlay == true, "центр видит значение оверлея утилиты")
+    let utilityShot = await Stand.render(ClipboardView(model: utility), "overlay-utility", out: out)
+    let tabShot = await Stand.render(ClipboardView(model: tab), "overlay-tab", out: out)
+    let same = differingPixels(utilityShot, tabShot)
+    check(same == 0, "окно утилиты и вкладка центра — один экран со строкой оверлея: разных пикселей \(same)")
+    let withoutRow = FakeClipboardModel(fullFixture())
+    withoutRow.showsWireRows = true
+    let rowShot = await Stand.render(ClipboardView(model: withoutRow), "overlay-no-row", out: out)
+    check(differingPixels(rowShot, tabShot) > 500, "строка оверлея на экране есть: без неё \(differingPixels(rowShot, tabShot)) пикселей разницы")
+
+    utility.calls = []
+    tab.setPanelOverlay(false)
+    var applied = false
+    for _ in 0..<100 {
+        if utility.panelOverlay == false && tab.panelOverlay == false { applied = true; break }
+        await pause(0.02)
+    }
+    check(applied && utility.calls.contains("setPanelOverlay"), "команда оверлея из центра дошла, утилита применила, центр видит «выключено»")
+    let offShot = await Stand.render(ClipboardView(model: tab), "overlay-tab-off", out: out)
+    let offUtility = await Stand.render(ClipboardView(model: utility), "overlay-utility-off", out: out)
+    check(differingPixels(offShot, offUtility) == 0 && differingPixels(offShot, tabShot) > 0, "оверлей выключен: снова один экран, переключатель другой")
+
+    let olderUtility = FakeClipboardModel(fullFixture())
+    olderUtility.showsWireRows = true
+    let olderTab = await remote(over: olderUtility)
+    let olderShot = await Stand.render(ClipboardView(model: olderTab), "overlay-tab-older", out: out)
+    check(olderTab.panelOverlay == nil && differingPixels(olderShot, rowShot) == 0, "утилита без panelOverlay: у центра строки нет, экран прежний")
+}
+
 @main
 enum Main {
     static func main() {
@@ -659,6 +722,7 @@ enum Main {
             checkAccepted()
             await checkScreen(out: out)
             await checkCaptureSetting(out: out)
+            await checkOverlaySetting(out: out)
             await checkSpaceDrag(out: out)
             print(failures == 0 ? "ГОТОВО: всё верно" : "ПРОВАЛОВ: \(failures)")
             exit(failures == 0 ? 0 : 1)

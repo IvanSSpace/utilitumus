@@ -442,6 +442,14 @@ final class ClipboardController: ObservableObject {
         Kit.defaults.set(on, forKey: ClipboardPanelHost.hideFromCaptureKey)
     }
 
+    /// Панель поверх всех окон (оверлей). Значение в Kit.defaults, окно панели меняется сразу (`ClipboardPanelHost`).
+    var panelOverlay: Bool? { ClipboardPanelHost.isOverlayMode }
+
+    func setPanelOverlay(_ on: Bool) {
+        objectWillChange.send()
+        Kit.defaults.set(on, forKey: ClipboardPanelHost.overlayModeKey)
+    }
+
     func clearHistory() { store?.clearHistory(); sync() }
     func delete(_ id: UUID) { store?.delete(id); sync() }
     func pin(_ id: UUID, to space: UUID?) { store?.pin(id, to: space); sync() }

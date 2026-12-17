@@ -107,6 +107,13 @@ struct ClipboardView<Model: ClipboardModel>: View {
                                  }))
                     }
                 }
+                if let overlay = model.panelOverlay {
+                    DSRow(icon: "rectangle.on.rectangle", title: "Показывать панель оверлеем",
+                          subtitle: "Поверх всех окон; иначе открывается обычным окном и не закрывается по клику мимо") {
+                        DSToggle("Показывать панель оверлеем",
+                                 isOn: Binding(get: { overlay }, set: { model.setPanelOverlay($0) }))
+                    }
+                }
                 DSRow(icon: "trash", title: "Очистить историю",
                       subtitle: "Пространства останутся") {
                     DSButton("Очистить…", small: true) { confirmClear = true }

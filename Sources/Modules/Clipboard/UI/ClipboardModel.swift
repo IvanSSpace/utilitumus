@@ -33,4 +33,7 @@ protocol ClipboardModel: ObservableObject, HotKeyTarget {
     /// Скрывать панель на снимках и записи экрана. nil — значение неизвестно (утилита старше этой настройки): строки нет.
     var hidesPanelFromCapture: Bool? { get }
     func setHidesPanelFromCapture(_ on: Bool)
+    /// Показывать панель поверх всех окон (оверлей). nil — значение неизвестно (утилита старше этой настройки): строки нет.
+    var panelOverlay: Bool? { get }
+    func setPanelOverlay(_ on: Bool)
 }

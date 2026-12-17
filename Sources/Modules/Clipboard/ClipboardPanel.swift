@@ -109,6 +109,8 @@ final class ClipboardPanelModel: ObservableObject {
     /// Скорости панели, для галочек в меню. Сама панель читает их из настроек при каждом показе и уходе.
     @Published private(set) var showSpeed = ClipPanelSpeed.parse(Kit.defaults.string(forKey: ClipboardPanelHost.showSpeedKey))
     @Published private(set) var hideSpeed = ClipPanelSpeed.parse(Kit.defaults.string(forKey: ClipboardPanelHost.hideSpeedKey))
+    /// Показывать панель поверх всех окон (оверлей). Синхронизируется с настройками.
+    @Published private(set) var isOverlayMode = ClipboardPanelHost.isOverlayMode
     @Published var titleEdit: ClipTitleEdit?
     /// Записи скрытых категорий, открытые на время. Только до закрытия панели.
     @Published private(set) var revealed: Set<UUID> = []
@@ -170,6 +172,8 @@ final class ClipboardPanelModel: ObservableObject {
     var onDeleteSpace: (UUID) -> Void = { _ in }
     /// nil — открыть настройки неоткуда, пункта в меню нет.
     var onOpenSettings: (() -> Void)?
+    /// Переключение оверлея через контроллер, чтобы настройки и центр узнали об изменении сразу.
+    var onSetOverlayMode: ((Bool) -> Void)?
 
     private var clicks = ClipClickTracker()
     private let images = NSCache<NSUUID, NSImage>()
@@ -187,6 +191,19 @@ final class ClipboardPanelModel: ObservableObject {
     func setHideSpeed(_ speed: ClipPanelSpeed) {
         hideSpeed = speed
         Kit.defaults.set(speed.rawValue, forKey: ClipboardPanelHost.hideSpeedKey)
+    }
+
+    func setOverlayMode(_ on: Bool) {
+        isOverlayMode = on
+        if let onSetOverlayMode {
+            onSetOverlayMode(on)
+        } else {
+            Kit.defaults.set(on, forKey: ClipboardPanelHost.overlayModeKey)
+        }
+    }
+
+    func syncOverlayMode(_ on: Bool) {
+        if isOverlayMode != on { isOverlayMode = on }
     }
 
     /// Что показывает лента: вкладка и запрос.
@@ -1111,6 +1128,8 @@ struct ClipboardPanelView: View {
                 Button("Настройки Буфера…", action: open)
                 Divider()
             }
+            Toggle("Поверх окон (оверлей)", isOn: Binding(get: { model.isOverlayMode }, set: { model.setOverlayMode($0) }))
+            Divider()
             speedMenu("Появление", current: model.showSpeed, set: model.setShowSpeed)
             speedMenu("Закрытие", current: model.hideSpeed, set: model.setHideSpeed)
             Divider()
@@ -1383,11 +1402,19 @@ final class ClipboardPanelHost {
     static let hideSpeedKey = "Clipboard.HideSpeed"
     /// Скрывать окно панели на снимках и записи экрана. По умолчанию да.
     static let hideFromCaptureKey = "Clipboard.HidePanelFromCapture"
+    /// Показывать окно панели поверх всех окон (оверлей). По умолчанию да.
+    static let overlayModeKey = "Clipboard.PanelOverlay"
 
     /// Нет значения или оно не Bool — скрывать: история не должна попасть в скриншот по ошибке настройки.
     static var hidesFromCapture: Bool { (Kit.defaults.object(forKey: hideFromCaptureKey) as? Bool) ?? true }
     /// `.none` — окна нет на снимках, записи и демонстрации экрана; `.readOnly` — видно, как обычное окно.
     static var captureSharing: NSWindow.SharingType { hidesFromCapture ? .none : .readOnly }
+    /// Нет значения или оно не Bool — оверлей: сохраняем прежнее поведение по умолчанию.
+    static var isOverlayMode: Bool { (Kit.defaults.object(forKey: overlayModeKey) as? Bool) ?? true }
+    static var panelLevel: NSWindow.Level { isOverlayMode ? .popUpMenu : .normal }
+    static var panelCollectionBehavior: NSWindow.CollectionBehavior {
+        isOverlayMode ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary] : [.moveToActiveSpace]
+    }
 
     /// Подписка на смену настроек: прогретое или открытое окно меняется сразу, без перепоказа.
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
@@ -1395,12 +1422,35 @@ final class ClipboardPanelHost {
     init() {
         settingsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: Kit.defaults,
                                                                   queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyCaptureSharing() }
+            MainActor.assumeIsolated {
+                self?.applyCaptureSharing()
+                self?.applyOverlayMode()
+            }
         }
     }
 
     deinit {
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    }
+
+    /// Переключает режим оверлея на уже созданном окне и обновляет слежение за кликами мимо.
+    /// `orderFrontRegardless` зовётся только при фактическом переходе уровня окна в `.normal`,
+    /// чтобы посторонние изменения `UserDefaults` не поднимали обычное окно панели поверх активного приложения.
+    func applyOverlayMode() {
+        let overlay = Self.isOverlayMode
+        model?.syncOverlayMode(overlay)
+        guard let panel else { return }
+        let level = Self.panelLevel
+        let behavior = Self.panelCollectionBehavior
+        let levelChanged = panel.level != level
+        if levelChanged { panel.level = level }
+        if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }
+        if panel.isVisible && !isLeaving {
+            updateOutsideClickMonitors()
+            if levelChanged && level == .normal {
+                panel.orderFrontRegardless()
+            }
+        }
     }
 
     /// Значение настройки на окно панели, какое оно сейчас есть (и окно стенда из `panelMaker`).
@@ -1466,6 +1516,8 @@ final class ClipboardPanelHost {
 
     var isVisible: Bool { panel?.isVisible == true && !isLeaving }
     var monitorsInstalled: Bool { keyMonitor != nil }
+    var outsideClickMonitorsInstalled: Bool { globalClick != nil && activation != nil }
+    private var shouldHideOnOutsideClick: Bool { hidesOnOutsideClick && Self.isOverlayMode }
     /// Окно уже есть: после прогрева или прошлого показа.
     var isPrepared: Bool { panel != nil }
 
@@ -1505,6 +1557,7 @@ final class ClipboardPanelHost {
         let panel = panelMaker(model)
         self.panel = panel
         applyCaptureSharing()
+        applyOverlayMode()
         panel.ignoresMouseEvents = true
         panel.alphaValue = 0
         // Тот же кадр, с которого начинает показ: тогда показ только сдвигает окно, без новой раскладки.
@@ -1540,6 +1593,7 @@ final class ClipboardPanelHost {
         let panel = self.panel ?? panelMaker(model)
         self.panel = panel
         applyCaptureSharing()
+        applyOverlayMode()
         model.pointer = { [weak panel] in panel.map { Self.pointInPanel(NSEvent.mouseLocation, frame: $0.frame) } }
         let frame = standFrame ?? Self.frameOnCursorScreen()
         // Открыли посреди ухода на том же экране: панель едет обратно с того места, где она сейчас, без скачка.
@@ -1558,6 +1612,9 @@ final class ClipboardPanelHost {
         // Раскладка новых данных здесь, а не посреди движения: иначе первый шаг анимации опаздывает и окно прыгает.
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.makeKeyAndOrderFront(nil)
+        if !Self.isOverlayMode {
+            panel.orderFrontRegardless()
+        }
         // Первый показ рисуется долго: пусть это случится при нулевой альфе, отсчёт движения начнётся после.
         panel.displayIfNeeded()
         let duration = showDuration
@@ -1646,6 +1703,7 @@ final class ClipboardPanelHost {
         leftCallbacks = []
         callbacks.forEach { $0() }
         applyCaptureSharing()
+        applyOverlayMode()
     }
 
     /// Хранилище отпустили: у скрытой панели (после показа или прогрева) не должно остаться копии записей.
@@ -1723,6 +1781,7 @@ final class ClipboardPanelHost {
             self?.refresh(controller)
         }
         model.onClose = { [weak self] in self?.hide() }
+        model.onSetOverlayMode = { [weak controller] on in controller?.setPanelOverlay(on) }
         // Ответ приходит и к ушедшей панели: окно macOS могло её скрыть. Модель та же, миниатюра будет при следующем показе.
         model.onFilePreview = { [weak self, weak controller, weak model] item, folder in
             controller?.requestFilePreview(item, folder: folder) { result in
@@ -1752,8 +1811,8 @@ final class ClipboardPanelHost {
         let panel = ClipboardNSPanel(contentRect: CGRect(x: 0, y: 0, width: 1200, height: Self.height),
                                      styleMask: [.nonactivatingPanel, .borderless],
                                      backing: .buffered, defer: false)
-        panel.level = .popUpMenu
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.level = panelLevel
+        panel.collectionBehavior = panelCollectionBehavior
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -1799,7 +1858,11 @@ final class ClipboardPanelHost {
             MainActor.assumeIsolated { self?.saveInlineEdit(clickedBy: event) }
             return event
         }
-        guard hidesOnOutsideClick else { return }
+        installOutsideClickMonitors()
+    }
+
+    private func installOutsideClickMonitors() {
+        guard shouldHideOnOutsideClick, globalClick == nil, activation == nil else { return }
         // Клик в другой программе (или на рабочем столе) закрывает панель.
         globalClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.hide() }
@@ -1811,15 +1874,27 @@ final class ClipboardPanelHost {
         }
     }
 
+    private func removeOutsideClickMonitors() {
+        if let globalClick { NSEvent.removeMonitor(globalClick) }
+        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
+        globalClick = nil
+        activation = nil
+    }
+
+    private func updateOutsideClickMonitors() {
+        if shouldHideOnOutsideClick {
+            installOutsideClickMonitors()
+        } else {
+            removeOutsideClickMonitors()
+        }
+    }
+
     private func removeMonitors() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
-        if let globalClick { NSEvent.removeMonitor(globalClick) }
-        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         keyMonitor = nil
         mouseMonitor = nil
-        globalClick = nil
-        activation = nil
+        removeOutsideClickMonitors()
     }
 
     private func saveInlineEdit(clickedBy event: NSEvent) {
